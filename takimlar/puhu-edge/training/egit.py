@@ -184,7 +184,9 @@ def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
             toplam = torch.zeros((), device=cihaz)
             for i, (x, hw, hedef) in enumerate(yukle):
                 adim += 1
-                carpan = min(1., .1+adim/150) * (.2+.8*math.cos(donem/azami*math.pi/2)**2)
+                # Süre dönem sınırından önce dolarsa da öğrenme hızı sonuna kadar azalsın.
+                ilerleme = min(1., max(donem/azami, (time.monotonic()-basla+onceki_sure)/max(sure+onceki_sure, 1)))
+                carpan = min(1., .1+adim/150) * (.05+.95*math.cos(ilerleme*math.pi/2)**2)
                 for grup, hiz in zip(opt.param_groups, (.00015 if j == 2 else .0008, .001 if j == 1 else .00008)):
                     grup["lr"] = hiz*carpan
                 x = x.to(cihaz).float()/255
