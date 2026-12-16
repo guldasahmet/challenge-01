@@ -1,0 +1,13 @@
+__pycache__/
+model/artifacts/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.trt
+*.hef
+*.tflite
+model/artifacts.zip
+.env
+.env.*
+sonuc.json
