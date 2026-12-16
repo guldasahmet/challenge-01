@@ -14,7 +14,7 @@ G_CTRL, S_CTRL = 0xC008561B, 0xC008561C
 CAPTURE, STREAMING = 0x00000001, 0x04000000
 OUTPUT, M2M = 0x00002002, 0x0000C000
 DEVICE_CAPS = 0x80000000
-POZ_OTOMATIK, POZ = 0x009A0901, 0x009A0902
+POZ_OTOMATIK, POZ, DEGISKEN_HIZ = 0x009A0901, 0x009A0902, 0x009A0903
 KAZANC_OTOMATIK, KAZANC = 0x00980912, 0x00980913
 
 
@@ -35,11 +35,11 @@ def denetim(fd, kod, deger=None):
 
 @contextmanager
 def kilitle(fd, etkin, poz, kazanc):
-    if not etkin:
-        yield
-        return
+    # Otomatik pozlama karanlıkta kare hızını düşürmesin.
+    ayarlar = [(DEGISKEN_HIZ, 0)]
     # Otomatik kip değişince bazı sürücüler elle girilen değerleri sıfırlar.
-    ayarlar = [(POZ_OTOMATIK, 1), (KAZANC_OTOMATIK, 0), (POZ, poz), (KAZANC, kazanc)]
+    if etkin:
+        ayarlar += [(POZ_OTOMATIK, 1), (KAZANC_OTOMATIK, 0), (POZ, poz), (KAZANC, kazanc)]
     onceki = {}
     for kod, _ in ayarlar:
         try:
@@ -73,9 +73,9 @@ class Kontroller:
 
     def uygula(self, yol, ayar, dur):
         with self.kilit:
-            if ayar.low_light_lock and not dur.is_set():
+            if not dur.is_set():
                 fd = self.yigin.enter_context(yol.open("r+b", buffering=0))
-                self.yigin.enter_context(kilitle(fd, True, ayar.poz, ayar.kazanc))
+                self.yigin.enter_context(kilitle(fd, ayar.low_light_lock, ayar.poz, ayar.kazanc))
 
     def geri_al(self):
         with self.kilit:
@@ -86,7 +86,7 @@ def ayarla(kamera, bicim, ayar):
     kod = cv2.VideoWriter_fourcc(*bicim)
     for alan, deger in [(cv2.CAP_PROP_FOURCC, kod), (cv2.CAP_PROP_FRAME_WIDTH, ayar.genislik),
                         (cv2.CAP_PROP_FRAME_HEIGHT, ayar.yukseklik), (cv2.CAP_PROP_FPS, ayar.fps),
-                        (cv2.CAP_PROP_BUFFERSIZE, 1)]:
+                        (cv2.CAP_PROP_BUFFERSIZE, 2)]:
         kamera.set(alan, deger)
     w = kamera.get(cv2.CAP_PROP_FRAME_WIDTH)
     h = kamera.get(cv2.CAP_PROP_FRAME_HEIGHT)

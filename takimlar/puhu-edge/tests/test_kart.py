@@ -113,7 +113,7 @@ class Hesap(unittest.TestCase):
         aygit.get.side_effect = alanlar.get
         kare = np.zeros((120, 160, 3), np.uint8)
         aygit.read.side_effect = [(True, kare), (False, None), (True, kare)]
-        with patch("kamera.uygun", return_value=True), patch("kamera.cv2.VideoCapture",
+        with patch("kamera.denetim", return_value=0), patch("kamera.uygun", return_value=True), patch("kamera.cv2.VideoCapture",
                                                            return_value=aygit) as ac:
             akis = kamera.kameradan(dur, ayar, kamera.Kontroller())
             self.assertIs(next(akis), kare)
@@ -408,7 +408,7 @@ demo_live.main()
                 islem.terminate()
                 self.assertEqual(islem.wait(timeout=3), 1)
                 self.assertLess(monotonic() - bas, 3)
-                self.assertEqual(islem.stdout.read().count("Geri alındı"), 4)
+                self.assertEqual(islem.stdout.read().count("Geri alındı"), 5)
             finally:
                 if islem.poll() is None:
                     islem.kill()

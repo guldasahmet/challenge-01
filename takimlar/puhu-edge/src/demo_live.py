@@ -158,7 +158,7 @@ def main():
     p.add_argument("--kamera", type=Path, help="Sabit /dev/v4l/by-id/ aygıt yolu")
     p.add_argument("--genislik", type=int, default=640)
     p.add_argument("--yukseklik", type=int, default=480)
-    p.add_argument("--fps", type=int, default=15, help="Kameradan istenen kare hızı")
+    p.add_argument("--fps", type=int, default=30, help="Kameradan istenen kare hızı")
     p.add_argument("--esik", type=float, default=.30, help="Canlı gösterim güven eşiği")
     p.add_argument("--ardisik", action="store_true", help="Çıkarım boru hattını kapat")
     a = p.parse_args()
