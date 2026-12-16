@@ -51,6 +51,8 @@ def main():
                         help="Model düzeninde float32 .npy dosyası veya bunları içeren dizin")
     parser.add_argument("--bit", type=int, choices=[8], default=8)
     parser.add_argument("--iterasyon", type=int, default=5)
+    parser.add_argument("--ek", action="append", default=[], metavar="AD=DEĞER",
+                        help="Ek TIDL advanced_options değeri, yinelenebilir")
     args = parser.parse_args()
     folder = args.cikti.resolve()
     folder.mkdir(parents=True, exist_ok=True)
@@ -80,6 +82,7 @@ def main():
         "advanced_options:add_data_convert_ops": 3,
         "debug_level": 0,
     }
+    options.update((f"advanced_options:{ad}", deger) for ad, deger in (e.split("=", 1) for e in args.ek))
     so = ort.SessionOptions()
     # Derleme ve çalıştırmada aynı düğüm sırasını koru.
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL

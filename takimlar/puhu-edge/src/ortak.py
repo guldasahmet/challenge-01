@@ -13,6 +13,7 @@ from paketle import dogrula
 
 ESIK = 0.001
 NMS_IOU = 0.65
+ADAY_SINIRI = 1000  # Izgara başına, NMS öncesi
 KOK = Path(__file__).resolve().parents[1]
 SINIFLAR = ("Insan", "Arac")
 ADIMLAR = (8, 16, 32)
@@ -192,6 +193,10 @@ def adaylar(ciktilar, boyut, esik):
         c, j = np.where(puan > esik)
         if not len(j):
             continue
+        if len(j) > ADAY_SINIRI:
+            en_iyi = np.argpartition(-puan[c, j], ADAY_SINIRI)[:ADAY_SINIRI]
+            en_iyi.sort()
+            c, j = c[en_iyi], j[en_iyi]
         k = i[j]
         kutu = np.empty((len(k), 6), np.float32)
         for d in (0, 1):
@@ -267,7 +272,10 @@ class Uygulama:
     def hazirla(self, kare, tampon, t):
         x, y = boyut = _boyut(kare)
         bgr = tampon.bgr
+        # Büyük kareyi dört çekirdekte küçült, sonraki adımlar kendi havuzunu kullanır.
+        cv2.setNumThreads(4)
         cv2.resize(kare, boyut, dst=bgr[:y, :x])
+        cv2.setNumThreads(1)
         bgr[y:] = bgr[:, x:] = 114
         kanallar = cv2.split(bgr[:y, :x], list(self.kanallar[:, :y, :x]))
         list(self.havuz.map(_hazirla, kanallar[::-1], tampon.ham[0], self.kucuk[0]))
