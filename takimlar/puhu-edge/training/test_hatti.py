@@ -14,7 +14,7 @@ import torch
 from colab_calistir import sentetik
 from degerlendir_ablasyon import ap50, bastir, coz, hazir, rapor
 from egit import algi_kaybi, hedefler
-from ortak import Veri, iyilestir, sinir
+from ortak import Veri, iyilestir, kirp, koseler, sinir
 from modeller import Havuz
 from open_images import LISANS, adresler, bilgi, don, kutular, tara
 from veri_hazirla import Kopyalar, atif_yaz, dizin_ac, isle, ozet, parlaklik, sirala, yaz, yollar
@@ -63,17 +63,33 @@ class OlcumTesti(unittest.TestCase):
             self.assertEqual(t.grad[0, 4, t.size(2)//10, t.size(2)//10], 0)
             self.assertGreater(t.grad[0, 4, 0, 0], 0)
 
-    def test_eksik_grup(self):
+    def test_sinif_ayrimi(self):
+        # İnsan kutusu araç çıktısını her karede bastırmalı.
         p = [torch.zeros(1, 7, n, n, requires_grad=True) for n in (80, 40, 20)]
-        y = hedefler([np.array([[-2, 320, 320, 640, 640], [0, 40, 40, 10, 10]])])
+        y = hedefler([np.array([[-1, 320, 320, 640, 640], [0, 40, 40, 10, 10]])])
         algi_kaybi(p, y).backward()
         self.assertEqual(p[0].grad[0, 4, 0, 0], 0)
         self.assertLess(p[0].grad[0, 4, 5, 5], 0)
         self.assertLess(p[0].grad[0, 5, 5, 5], 0)
-        self.assertEqual(p[0].grad[0, 6, 5, 5], 0)
+        self.assertGreater(p[0].grad[0, 6, 5, 5], 0)
+
+    def test_kirpma(self):
+        im = np.zeros((300, 400, 3), np.uint8)
+        im[100:150, 200:280] = 255
+        np.random.seed(3)
+        tam = 0
+        for _ in range(50):
+            x, y = kirp(im, np.array([[1, .6, 125/300, .2, 50/300]], np.float32))
+            for c, u, v, w, h in y[y[:, 0] >= 0]:
+                tam += 1
+                boy = np.array([x.shape[1], x.shape[0]]*2)
+                l, t, r, b = (koseler(np.array([[u, v, w, h]]))[0]*boy).round().astype(int)
+                self.assertTrue((x[t:b, l:r] == 255).all())
+                self.assertEqual((x > 0).all(2).sum(), (r-l)*(b-t))
+        self.assertGreater(tam, 10)
 
     def test_havuz(self):
-        ag = Havuz().eval()
+        ag = Havuz(256).eval()
         x = torch.randn(1, 256, 20, 20)
         with torch.no_grad():
             a = ag.conv1(x)
@@ -115,7 +131,9 @@ class VeriTesti(unittest.TestCase):
             r = next(r for r in son if r["split"] == "train")
             r.update(grup=[[0, .5, .5, .5, .5]], tam=False)
             yaz(kok / "manifest.json", son)
-            self.assertEqual(set(Veri(kok, "train", True)[0][2][:, 0]) & {-1, -2}, {-1, -2})
+            yaz(kok / "yoksay.json", {r["ad"]: [[.2, .2, .1, .1]]})
+            satir = next(y for yol, y in Veri(kok, "train", True).satir if yol.stem == r["ad"])
+            self.assertEqual((satir[:, 0] == -1).sum(), 2)
             train = {r["ad"] for r in son if r["split"] == "train"}
             for yol in (kok / "kalibrasyon.txt").read_text().split():
                 self.assertIn(Path(yol).stem, train)

@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader
 
 from modeller import Algilayici, Kazanc
 from ortak import ADIM, Veri, topla, iyilestir, sinir, koseler
-from veri_hazirla import yaz
+from veri_hazirla import oku, yaz
 
 
 def coz(ciktilar):
@@ -77,7 +77,7 @@ def ap50(veri, agirlik):
     tp = np.cumsum(w*d)
     p = tp / np.maximum(1, np.cumsum(w))
     p = np.maximum.accumulate(p[::-1])[::-1]
-    noktalar = np.searchsorted(tp, np.linspace(0, toplam, 101))
+    noktalar = np.searchsorted(tp*100, np.arange(101)*toplam)
     return float(np.r_[p, 0][noktalar].mean())
 
 
@@ -118,25 +118,36 @@ def olcum(ag, kazanc, yukleyici, cihaz, tekrar=0):
 
 
 def aglar(kok, cihaz):
-    ham, ortak, g = Algilayici(), Algilayici(), Kazanc()
-    for ad, ag in (("a", ham), ("c", ortak)):
+    """Ad: (algılayıcı, kazanç). Harfler eğitim aşamasıdır, A ve C ham görüntüyle çalışır."""
+    ag, g = {}, {None: None}
+    for ad in "abc":
         durum = torch.load(kok / f"{ad}.pt", map_location="cpu", weights_only=True)
-        ag.load_state_dict(durum["algilayici"])
-        ag.to(cihaz).eval()
-    g.load_state_dict(durum["kazanc"])
-    return ham, ortak, g.to(cihaz).eval()
+        if ad != "b":
+            ag[ad] = Algilayici()
+            ag[ad].load_state_dict(durum["algilayici"])
+            ag[ad].to(cihaz).eval()
+        if ad != "a":
+            g[ad] = Kazanc()
+            g[ad].load_state_dict(durum["kazanc"])
+            g[ad].to(cihaz).eval()
+    return {"A": (ag["a"], None), "B": (ag["a"], g["b"]), "C": (ag["c"], None), "D": (ag["c"], g["c"])}
+
+
+def sec(kok):
+    """Karta giden iki ağlı çift yalnız doğrulama kümesiyle seçilir."""
+    val = oku(kok / "ablasyon_val.json")
+    return max("DB", key=lambda k: val[k]["mAP50"]["AP50"])
 
 
 def ablasyon(kok, bolum, cihaz, tekrar=1000):
     yol = kok / f"ablasyon_{bolum}.json"
     if yol.exists():
         return
-    ham, ortak, g = aglar(kok, cihaz)
     yukle = DataLoader(Veri(kok, bolum), batch_size=8, collate_fn=topla)
     if bolum == "test":
         (kok / "test.basladi").touch(exist_ok=False)
     sonuc = {}
-    for ad, ag, k in (("A", ham, None), ("B", ham, g), ("C", ortak, None), ("D", ortak, g)):
+    for ad, (ag, k) in aglar(kok, cihaz).items():
         sonuc[ad] = olcum(ag, k, yukle, cihaz, tekrar)
         print(bolum, ad, sonuc[ad]["mAP50"])
     yaz(yol, sonuc)

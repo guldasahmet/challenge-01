@@ -9,7 +9,7 @@ import torch
 from torch import nn
 
 from modeller import Evrisim, gmac
-from degerlendir_ablasyon import aglar
+from degerlendir_ablasyon import aglar, sec
 from veri_hazirla import yaz
 
 IZIN = {"Conv", "Relu", "Clip", "Resize", "Concat", "Add", "MaxPool"}
@@ -89,8 +89,10 @@ def aktar(ag, yol, girdi, boy, cikti, butce):
 
 
 def disa_aktar(kok):
-    _, ag, g = aglar(kok, "cpu")
-    rapor = {"kazanc": aktar(g, kok / "gain_net.onnx", "lowres", 160,
+    secim = sec(kok)
+    ag, g = aglar(kok, "cpu")[secim]
+    rapor = {"secim": secim,
+             "kazanc": aktar(g, kok / "gain_net.onnx", "lowres", 160,
                              {"gain": [1, 3, 640, 640]}, .6),
              "algilayici": aktar(ag, kok / "detector.onnx", "image", 640,
                                  {f"p{s}": [1, 7, 640//s, 640//s] for s in (8, 16, 32)},

@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import torch
 from torch.nn import functional as F
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from modeller import Algilayici, Kazanc, aktar
 from ortak import ADIM, Veri, sinir, iyilestir, topla
@@ -57,11 +57,9 @@ def hedefler(etiket):
     # Ölçeğe göre tek seviye, merkez ve en yakın iki komşu hücre.
     hedef = [np.zeros((len(etiket), 640//s, 640//s, 7), np.float32) for s in ADIM]
     for i, satir in enumerate(etiket):
-        eksik = False
         for c, x, y, w, h in satir:
             if c >= 0:
                 continue
-            eksik |= c == -2
             for s, kat in zip(ADIM, hedef):
                 l, t = max(0, math.floor((x-w/2)/s)), max(0, math.floor((y-h/2)/s))
                 r, b = math.ceil((x+w/2)/s), math.ceil((y+h/2)/s)
@@ -77,9 +75,8 @@ def hedefler(etiket):
             for l, t in ((u, v), (u+(1 if a-u > .5 else -1), v),
                          (u, v+(1 if b-v > .5 else -1))):
                 if 0 <= l < 640//s and 0 <= t < 640//s:
-                    diger = -1 if eksik else 0
                     hedef[j][i, t, l] = [a-l, b-t, w/s, h/s, 1,
-                                         1 if c == 0 else diger, 1 if c == 1 else diger]
+                                         c == 0, c == 1]
     return [torch.from_numpy(a) for a in hedef]
 
 
@@ -104,9 +101,7 @@ def algi_kaybi(cikti, hedef):
     ortak = (sag-sol).relu().prod(1)
     iou = ortak/(wh.prod(1)+gercek.prod(1)-ortak+1e-6)
     konum = F.smooth_l1_loss(p[:, :4], torch.cat((y[:, :2], gercek.log()), 1), reduction="sum")
-    sinif = y[:, 5:]
-    tur = F.binary_cross_entropy_with_logits(p[:, 5:], sinif.clamp_min(0), reduction="none")
-    tur = (tur * (sinif >= 0)).sum()
+    tur = F.binary_cross_entropy_with_logits(p[:, 5:], y[:, 5:], reduction="sum")
     return (nesne + 5*(1-iou.square()).sum() + konum + tur)/o.sum().clamp_min(len(o))
 
 
@@ -140,26 +135,34 @@ def isik_olc(g, yukle, cihaz):
 def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
     tohumla(tohum)
     train = Veri(kok, "train", True)
+    # Doğrulamada karelerin dörtte üçü, eğitimde dörtte biri araçlı.
+    agirlik = [3. if (y[:, 0] == 1).any() else 1. for _, y in train.satir]
     val = DataLoader(Veri(kok, "val"), batch_size=parti, collate_fn=topla, num_workers=isci)
     amp = cihaz == "cuda"
     son = kok / "son.pt"
     devam = torch.load(son, map_location="cpu", weights_only=True) if son.exists() else {}
     metrik = devam.get("metrik", {"donemler": []})
     ag, g = Algilayici(), Kazanc()
-    if not devam and (not duman or (kok / f"{ag.boyut}.pth").exists()):
+    ilk_agirlik = kok / "baslangic.pt"
+    if not devam and ilk_agirlik.exists():
+        ag.load_state_dict(torch.load(ilk_agirlik, map_location="cpu", weights_only=True)["algilayici"])
+        metrik["baslangic"] = True
+    elif not devam and (not duman or (kok / f"{ag.boyut}.pth").exists()):
         metrik["aktarim"] = aktar(ag, kok / f"{ag.boyut}.pth")
     ag.to(cihaz)
     g.to(cihaz)
     for j, asama in enumerate("abc"):
         if j < devam.get("sira", 0):
             continue
+        if j == 1 and devam.get("sira") != 1 and (kok / "b.pt").exists():
+            continue  # Kazanç ağı önceki koşudan hazır
         basla = time.monotonic()
         sure = dakika*60*(.52, .16, .32)[j]
         azami = 1 if duman else (40, 15, 24)[j]
         if j:
-            once = torch.load(kok / ("ab"[j-1]+".pt"), map_location="cpu", weights_only=True)
-            ag.load_state_dict(once["algilayici"])
-            g.load_state_dict(once["kazanc"])
+            ag.load_state_dict(torch.load(kok / "a.pt", map_location="cpu", weights_only=True)["algilayici"])
+        if j == 2:
+            g.load_state_dict(torch.load(kok / "b.pt", map_location="cpu", weights_only=True)["kazanc"])
         ag.requires_grad_(j != 1)
         g.requires_grad_(j != 0)
         ea, eg = deepcopy(ag).eval().requires_grad_(False), deepcopy(g).eval().requires_grad_(False)
@@ -177,7 +180,8 @@ def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
         onceki_sure = devam["gecen"] if devam.get("sira") == j else 0
         for donem in range(ilk, azami):
             tohumla(tohum+j*1000+donem)
-            yukle = DataLoader(train, batch_size=parti, shuffle=True, collate_fn=egitim_grubu,
+            yukle = DataLoader(train, batch_size=parti, collate_fn=egitim_grubu,
+                               sampler=WeightedRandomSampler(agirlik, len(train)),
                                num_workers=isci, pin_memory=amp)
             ag.train(j != 1)
             g.train(j != 0)
@@ -187,7 +191,7 @@ def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
                 # Süre dönem sınırından önce dolarsa da öğrenme hızı sonuna kadar azalsın.
                 ilerleme = min(1., max(donem/azami, (time.monotonic()-basla+onceki_sure)/max(sure+onceki_sure, 1)))
                 carpan = min(1., .1+adim/150) * (.05+.95*math.cos(ilerleme*math.pi/2)**2)
-                for grup, hiz in zip(opt.param_groups, (.00015 if j == 2 else .0008, .001 if j == 1 else .00008)):
+                for grup, hiz in zip(opt.param_groups, (.0001 if j == 2 else .0003 if "baslangic" in metrik else .0008, .001 if j == 1 else .00008)):
                     grup["lr"] = hiz*carpan
                 x = x.to(cihaz).float()/255
                 m = sinir(hw.to(cihaz))
@@ -214,10 +218,11 @@ def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
                           f"kayıp {toplam.item()/(i+1):.4f}, {time.monotonic()-basla:.0f} sn", flush=True)
                 if time.monotonic()-basla >= sure:
                     break
-            puan = (isik_olc(eg, val, cihaz) if j == 1 else
-                    olcum(ea, eg if j else None, val, cihaz)["mAP50"]["AP50"])
+            ap = {} if j == 1 else {k: v["AP50"] for k, v in
+                                    olcum(ea, eg if j else None, val, cihaz).items()}
+            puan = isik_olc(eg, val, cihaz) if j == 1 else ap["mAP50"]
             kayit = dict(asama=asama, donem=donem+1, adim=adim,
-                         kayip=toplam.item()/(i+1), val_puani=puan)
+                         kayip=toplam.item()/(i+1), val_puani=puan, **ap)
             print(kayit, flush=True)
             if not math.isfinite(kayit["kayip"]+puan):
                 raise ValueError("Sonlu olmayan ölçüm")
@@ -225,7 +230,8 @@ def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
             if puan > en:
                 en = puan
                 kaydet(kok / (asama+".pt"), dict(algilayici=ea.state_dict(), kazanc=eg.state_dict()))
-            bitti = donem+1 == azami or time.monotonic()-basla >= sure
+            iyi = max((k["val_puani"], k["donem"]) for k in metrik["donemler"] if k["asama"] == asama)[1]
+            bitti = donem+1 == azami or donem+1-iyi >= 6 or time.monotonic()-basla >= sure
             kaydet(son, dict(sira=j, donem=donem+1, adim=adim, en=en, bitti=bitti, metrik=metrik,
                              gecen=onceki_sure+time.monotonic()-basla,
                              ag=ag.state_dict(), g=g.state_dict(), ea=ea.state_dict(), eg=eg.state_dict(),
