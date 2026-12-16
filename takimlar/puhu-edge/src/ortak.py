@@ -3,7 +3,6 @@ import argparse
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Lock
 from time import perf_counter
 
 import cv2
@@ -18,6 +17,8 @@ KOK = Path(__file__).resolve().parents[1]
 SINIFLAR = ("Insan", "Arac")
 ADIMLAR = (8, 16, 32)
 ASAMALAR = ("on_islem", "gain_net", "kazanc_uygulama", "detector", "cozum_nms")
+# İki ağ ayrı C7x çekirdeğinde, boru hattında aynı anda çalışır.
+CEKIRDEK = {"gain_net": 2, "detector": 1}
 TIDL = "TIDLExecutionProvider"
 CPU = "CPUExecutionProvider"
 
@@ -224,6 +225,7 @@ def oturum(dizin, ad, cpu, girdi, ciktilar, kok):
         dogrula(dizin, kok, ad)
         klasor = (kok / ad).resolve()
         liste.insert(0, (TIDL, {"artifacts_folder": str(klasor), "debug_level": "0",
+                                "core_number": str(CEKIRDEK[ad]),
                                 "tidl_tools_path": os.getenv("TIDL_TOOLS_PATH", "")}))
     ot = ort.InferenceSession(str(yol), sess_options=ayar, providers=liste)
     ot.disable_fallback()
@@ -256,8 +258,6 @@ class Uygulama:
                              self.basliklar, kok)
         self.etiket = "CPU" if cpu else "TIDL oturumu"
         self.havuz = ThreadPoolExecutor(3)
-        # İki oturumun hızlandırıcıyı aynı anda kullanmasını önle.
-        self.kilit = Lock()
         self.tampon = Tampon()
         self.ham = self.tampon.ham
         self.rgb = self.tampon.bgr[:, :, ::-1]
@@ -272,8 +272,7 @@ class Uygulama:
         kanallar = cv2.split(bgr[:y, :x], list(self.kanallar[:, :y, :x]))
         list(self.havuz.map(_hazirla, kanallar[::-1], tampon.ham[0], self.kucuk[0]))
         t.append(perf_counter())
-        with self.kilit:
-            g, = self.kazanc.run(["gain"], {"lowres": self.kucuk})
+        g, = self.kazanc.run(["gain"], {"lowres": self.kucuk})
         t.append(perf_counter())
         return boyut, g
 
@@ -282,8 +281,7 @@ class Uygulama:
             cikti_dogrula("gain", g, tampon.ham.shape)
         iyi = kazanc_uygula(tampon.ham, g, boyut, self.havuz)
         t.append(perf_counter())
-        with self.kilit:
-            p = self.tespit.run(list(self.basliklar), {"image": iyi})
+        p = self.tespit.run(list(self.basliklar), {"image": iyi})
         t.append(perf_counter())
         if denetle:
             for (ad, sekil), veri in zip(self.basliklar.items(), p, strict=True):
