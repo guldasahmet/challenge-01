@@ -25,6 +25,29 @@ sırada okunan `.npy` dosyalarının dizini kabul edilir. Örneğin giriş
 `(N,1,3,224,224)` olabilir. Tüm örnekler kullanılır. Varsayılan
 `--iterasyon 5` değeridir.
 
+### Algılayıcıda karma kesinlik
+
+Kutu, nesne ve sınıf çıktılarının değer aralıkları farklıdır. Hepsi 8 bitle
+saklanınca doğruluk düşer. Algılayıcı bu yüzden son dokuz evrişimi ve üç
+çıktısı 16 bit olacak şekilde derlenir:
+
+```bash
+H=$(for i in 0 1 2; do for b in reg obj cls; do
+  echo -n "/head/${b}_preds.$i/Conv_output_0,"; done; done)p8,p16,p32
+docker run ... derle.py --model detector.onnx --cikti sonuc/detector \
+  --kalibrasyon kal/detector --ek "output_feature_16bit_names_list=$H"
+```
+
+Ara modelle 400 doğrulama karesinde kartta ölçülen mAP@0.5 (FP32 0,508):
+
+| Derleme | mAP@0.5 | Algılayıcı süresi |
+|---|---|---|
+| Tümü 8 bit | 0,475 | 24,3 ms |
+| Son katmanlar 16 bit | **0,499** | 24,4 ms |
+| Son katmanlar 16 bit, kanal başına ağırlık ölçeği | 0,497 | 24,4 ms |
+
+Algılayıcının derlenmesi dizüstü bilgisayarda yaklaşık 35 dakika sürer.
+
 Örnek model opset 13 kullanır. Rastgele sayı üreteci tohumu 722'dir.
 Sekiz sentetik kalibrasyon örneği ve ayrı bir sınama girdisi yalnızca
 derleme zincirini sınar. Derleyici ONNX şekil çıkarımını uygular.
