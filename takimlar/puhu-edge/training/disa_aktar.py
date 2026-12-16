@@ -93,6 +93,7 @@ def disa_aktar(kok):
     rapor = {"kazanc": aktar(g, kok / "gain_net.onnx", "lowres", 160,
                              {"gain": [1, 3, 640, 640]}, .6),
              "algilayici": aktar(ag, kok / "detector.onnx", "image", 640,
-                                 {f"p{s}": [1, 7, 640//s, 640//s] for s in (8, 16, 32)}, 4)}
+                                 {f"p{s}": [1, 7, 640//s, 640//s] for s in (8, 16, 32)},
+                                 {"nano": 4, "tiny": 9}[ag.boyut])}
     yaz(kok / "onnx.json", rapor)
     print(rapor)

@@ -146,8 +146,8 @@ def egit(kok, cihaz, dakika, duman, parti, isci, tohum):
     devam = torch.load(son, map_location="cpu", weights_only=True) if son.exists() else {}
     metrik = devam.get("metrik", {"donemler": []})
     ag, g = Algilayici(), Kazanc()
-    if not devam and (not duman or (kok / "nano.pth").exists()):
-        metrik["aktarim"] = aktar(ag, kok / "nano.pth")
+    if not devam and (not duman or (kok / f"{ag.boyut}.pth").exists()):
+        metrik["aktarim"] = aktar(ag, kok / f"{ag.boyut}.pth")
     ag.to(cihaz)
     g.to(cihaz)
     for j, asama in enumerate("abc"):

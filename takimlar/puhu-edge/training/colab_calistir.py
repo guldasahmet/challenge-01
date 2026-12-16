@@ -12,6 +12,7 @@ import torch
 from degerlendir_ablasyon import ablasyon
 from disa_aktar import disa_aktar
 from egit import egit
+from modeller import Algilayici, BOYUTLAR
 from veri_hazirla import hazirla, kesinlestir, oku, yaz
 
 
@@ -82,6 +83,7 @@ def calistir():
     p.add_argument("--duman", action="store_true")
     p.add_argument("--hazirla", action="store_true")
     p.add_argument("--inceleme-onayli", action="store_true")
+    p.add_argument("--algilayici", choices=sorted(BOYUTLAR), default="nano")
     p.add_argument("--dakika", type=float, default=150)
     p.add_argument("--parti", type=int, default=12)
     p.add_argument("--isci", type=int, default=2)
@@ -93,9 +95,12 @@ def calistir():
     kok.mkdir(exist_ok=True, parents=True)
     ayar = dict(veri="oidv7", kaynak=str(a.kaynak.resolve()) if a.kaynak else None,
                 duman=a.duman, tohum=a.tohum, parti=a.parti, isci=a.isci)
+    if a.algilayici != "nano":
+        ayar["algilayici"] = a.algilayici
+    Algilayici.boyut = a.algilayici
     if (kok / "ayar.json").exists() and oku(kok / "ayar.json") != ayar:
         raise ValueError("Farklı ayarlar için yeni bir çıktı dizini gerekli")
-    if not (kok / "ayar.json").exists() and any(p.name != "nano.pth" for p in kok.iterdir()):
+    if not (kok / "ayar.json").exists() and any(p.name not in ("nano.pth", "tiny.pth") for p in kok.iterdir()):
         raise ValueError("Yeni çalışma için boş bir çıktı dizini seçin")
     yaz(kok / "ayar.json", ayar)
     if a.duman:

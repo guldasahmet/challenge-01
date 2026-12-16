@@ -5,8 +5,12 @@ import urllib.request
 import torch
 from torch import nn
 
-ADRES = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth"
-OZET = "cd28f55fbbc1829f99d9ac9b38a16d259a22889739c8728ea877610201feff7b"
+KAYNAK = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/"
+# Ad: (kanal çarpanı, ayrık evrişim, COCO ağırlığının özeti)
+BOYUTLAR = {
+    "nano": (64, True, "cd28f55fbbc1829f99d9ac9b38a16d259a22889739c8728ea877610201feff7b"),
+    "tiny": (96, False, "9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0"),
+}
 
 
 class Evrisim(nn.Module):
@@ -30,6 +34,10 @@ class Ayrik(nn.Module):
         return self.pconv(self.dconv(x))
 
 
+def uc(a, b, s=1, ayrik=True):
+    return Ayrik(a, b, s) if ayrik else Evrisim(a, b, 3, s)
+
+
 class Kazanc(nn.Sequential):
     def __init__(self):
         son = nn.Conv2d(24, 3, 1)
@@ -41,10 +49,10 @@ class Kazanc(nn.Sequential):
 
 
 class Blok(nn.Module):
-    def __init__(self, c, ekle):
+    def __init__(self, c, ekle, ayrik):
         super().__init__()
         self.conv1 = Evrisim(c, c)
-        self.conv2 = Ayrik(c, c)
+        self.conv2 = uc(c, c, 1, ayrik)
         self.ekle = ekle
 
     def forward(self, x):
@@ -53,25 +61,25 @@ class Blok(nn.Module):
 
 
 class CSP(nn.Module):
-    def __init__(self, a, b, n=1, ekle=False):
+    def __init__(self, a, b, n=1, ekle=False, ayrik=True):
         super().__init__()
         c = b // 2
         self.conv1 = Evrisim(a, c)
         self.conv2 = Evrisim(a, c)
         self.conv3 = Evrisim(b, b)
-        self.m = nn.Sequential(*(Blok(c, ekle) for _ in range(n)))
+        self.m = nn.Sequential(*(Blok(c, ekle, ayrik) for _ in range(n)))
 
     def forward(self, x):
         return self.conv3(torch.cat((self.m(self.conv1(x)), self.conv2(x)), 1))
 
 
 class Havuz(nn.Module):
-    def __init__(self):
+    def __init__(self, c):
         super().__init__()
-        self.conv1 = Evrisim(256, 128)
+        self.conv1 = Evrisim(c, c//2)
         # TIDL 5x5 ve üstü havuzu CPU'ya bırakır. Art arda 3x3 havuz 5, 9, 13 ile eşdeğerdir.
         self.m = nn.MaxPool2d(3, 1, 1)
-        self.conv2 = Evrisim(512, 256)
+        self.conv2 = Evrisim(2*c, c)
 
     def forward(self, x):
         x = self.conv1(x)
@@ -82,13 +90,16 @@ class Havuz(nn.Module):
 
 
 class Omurga(nn.Module):
-    def __init__(self):
+    def __init__(self, c, ayrik):
         super().__init__()
-        self.stem = Evrisim(3, 16, 3, 2)
-        self.dark2 = nn.Sequential(Ayrik(16, 32, 2), CSP(32, 32, 1, True))
-        self.dark3 = nn.Sequential(Ayrik(32, 64, 2), CSP(64, 64, 3, True))
-        self.dark4 = nn.Sequential(Ayrik(64, 128, 2), CSP(128, 128, 3, True))
-        self.dark5 = nn.Sequential(Ayrik(128, 256, 2), Havuz(), CSP(256, 256))
+        def asama(a, b, n):
+            return nn.Sequential(uc(a, b, 2, ayrik), CSP(b, b, n, True, ayrik))
+
+        self.stem = Evrisim(3, c//4, 3, 2)
+        self.dark2 = asama(c//4, c//2, 1)
+        self.dark3 = asama(c//2, c, 3)
+        self.dark4 = asama(c, 2*c, 3)
+        self.dark5 = nn.Sequential(uc(2*c, 4*c, 2, ayrik), Havuz(4*c), CSP(4*c, 4*c, ayrik=ayrik))
 
     def forward(self, x):
         a = self.dark3(self.dark2(self.stem(x)))
@@ -97,17 +108,17 @@ class Omurga(nn.Module):
 
 
 class Piramit(nn.Module):
-    def __init__(self):
+    def __init__(self, c, ayrik):
         super().__init__()
-        self.backbone = Omurga()
-        self.lateral_conv0 = Evrisim(256, 128)
-        self.C3_p4 = CSP(256, 128)
-        self.reduce_conv1 = Evrisim(128, 64)
-        self.C3_p3 = CSP(128, 64)
-        self.bu_conv2 = Ayrik(64, 64, 2)
-        self.C3_n3 = CSP(128, 128)
-        self.bu_conv1 = Ayrik(128, 128, 2)
-        self.C3_n4 = CSP(256, 256)
+        self.backbone = Omurga(c, ayrik)
+        self.lateral_conv0 = Evrisim(4*c, 2*c)
+        self.C3_p4 = CSP(4*c, 2*c, ayrik=ayrik)
+        self.reduce_conv1 = Evrisim(2*c, c)
+        self.C3_p3 = CSP(2*c, c, ayrik=ayrik)
+        self.bu_conv2 = uc(c, c, 2, ayrik)
+        self.C3_n3 = CSP(2*c, 2*c, ayrik=ayrik)
+        self.bu_conv1 = uc(2*c, 2*c, 2, ayrik)
+        self.C3_n4 = CSP(4*c, 4*c, ayrik=ayrik)
         self.buyut = nn.Upsample(scale_factor=2)
 
     def forward(self, x):
@@ -120,15 +131,15 @@ class Piramit(nn.Module):
 
 
 class Baslik(nn.Module):
-    def __init__(self):
+    def __init__(self, k, ayrik):
         super().__init__()
         def dal():
-            return nn.ModuleList(nn.Sequential(Ayrik(64, 64), Ayrik(64, 64)) for _ in range(3))
+            return nn.ModuleList(nn.Sequential(uc(k, k, 1, ayrik), uc(k, k, 1, ayrik)) for _ in range(3))
 
         def cikis(n):
-            return nn.ModuleList(nn.Conv2d(64, n, 1) for _ in range(3))
+            return nn.ModuleList(nn.Conv2d(k, n, 1) for _ in range(3))
 
-        self.stems = nn.ModuleList(Evrisim(c, 64) for c in (64, 128, 256))
+        self.stems = nn.ModuleList(Evrisim(c, k) for c in (k, 2*k, 4*k))
         self.cls_convs, self.reg_convs = dal(), dal()
         self.cls_preds, self.reg_preds, self.obj_preds = cikis(2), cikis(4), cikis(1)
         for m in [*self.cls_preds, *self.obj_preds]:
@@ -146,22 +157,26 @@ class Baslik(nn.Module):
 
 
 class Algilayici(nn.Module):
+    boyut = "nano"
+
     def __init__(self):
         super().__init__()
-        self.backbone = Piramit()
-        self.head = Baslik()
+        c, ayrik, _ = BOYUTLAR[self.boyut]
+        self.backbone = Piramit(c, ayrik)
+        self.head = Baslik(c, ayrik)
 
     def forward(self, x):
         return self.head(self.backbone(x))
 
 
 def aktar(model, yol):
+    ozet = BOYUTLAR[model.boyut][2]
     if not yol.exists():
-        veri = urllib.request.urlopen(ADRES, timeout=90).read()
-        if hashlib.sha256(veri).hexdigest() != OZET:
+        veri = urllib.request.urlopen(f"{KAYNAK}yolox_{model.boyut}.pth", timeout=90).read()
+        if hashlib.sha256(veri).hexdigest() != ozet:
             raise ValueError("COCO indirmesi doğrulanamadı")
         yol.write_bytes(veri)
-    if hashlib.sha256(yol.read_bytes()).hexdigest() != OZET:
+    if hashlib.sha256(yol.read_bytes()).hexdigest() != ozet:
         raise ValueError("COCO özeti yanlış")
     kaynak = torch.load(yol, map_location="cpu", weights_only=True)["model"]
     hedef = model.state_dict()
