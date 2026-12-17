@@ -1,5 +1,7 @@
 """Statik ONNX sözleşmesi ve sayısal denetim."""
+import argparse
 from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 import onnx
@@ -8,7 +10,8 @@ import onnxruntime as ort
 import torch
 from torch import nn
 
-from modeller import Evrisim, gmac
+from modeller import Evrisim, Kazanc, gmac
+from ti_modeli import Algilayici
 from degerlendir_ablasyon import aglar, sec
 from veri_hazirla import yaz
 
@@ -88,14 +91,30 @@ def aktar(ag, yol, girdi, boy, cikti, butce):
                 islemler=sorted({n.op_type for n in onx.graph.node}))
 
 
-def disa_aktar(kok):
-    secim = sec(kok)
-    ag, g = aglar(kok, "cpu")[secim]
+def disa_aktar(kok, ortak=None):
+    if ortak is None:
+        secim = sec(kok)
+        ag, g = aglar(kok, "cpu")[secim]
+    else:
+        durum = torch.load(ortak, map_location="cpu", weights_only=True)
+        ag, g = Algilayici(), Kazanc()
+        ag.load_state_dict(durum["ema"])
+        g.load_state_dict(durum["kazanc"])
+        secim = "ortak"
+        kok.mkdir(parents=True, exist_ok=True)
     rapor = {"secim": secim,
              "kazanc": aktar(g, kok / "gain_net.onnx", "lowres", 160,
                              {"gain": [1, 3, 640, 640]}, .6),
              "algilayici": aktar(ag, kok / "detector.onnx", "image", 640,
                                  {f"p{s}": [1, 7, 640//s, 640//s] for s in (8, 16, 32)},
-                                 {"nano": 4, "tiny": 9}[ag.boyut])}
+                                 {"nano": 4, "tiny": 9, "s": 14}[ag.boyut])}
     yaz(kok / "onnx.json", rapor)
     print(rapor)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("kok", type=Path, help="Çıktı dizini")
+    p.add_argument("--ortak", type=Path, help="Ortak ince ayar kaydı (en_iyi_ortak.pt)")
+    a = p.parse_args()
+    disa_aktar(a.kok, a.ortak)
