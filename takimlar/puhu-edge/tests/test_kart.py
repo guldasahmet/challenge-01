@@ -350,6 +350,13 @@ class Akis(unittest.TestCase):
                 Uygulama(self.d, False)
             oturum.return_value.disable_fallback.assert_called_once()
 
+    def test_yayin_hatasi(self):
+        panolar, dur, hatalar = demo_live.SonKare(), threading.Event(), []
+        panolar.koy(np.zeros((8, 8, 3), np.uint8))
+        with patch.object(demo_live.cv2, "imencode", return_value=(False, None)):
+            demo_live.sikistir(panolar, demo_live.SonKare(), dur, hatalar)
+        self.assertTrue(dur.is_set() and hatalar)
+
     def test_kurulum(self):
         # Sağlayıcı kaydını taklit et, iki ağı gerçek CPU oturumlarıyla çalıştır.
         kok = self.derleme()

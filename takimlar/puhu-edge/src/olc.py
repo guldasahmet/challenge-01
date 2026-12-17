@@ -49,7 +49,7 @@ def main():
     p = Komut(__doc__)
     p.add_argument("--goruntu", type=Path, help="Varsayılan olarak test setinin ilk görüntüsü")
     p.add_argument("--saniye", type=int, default=30, help="İki ölçüme eşit bölünen toplam süre (1-60 saniye)")
-    p.add_argument("--esik", type=float, default=ESIK, help="Güven eşiği (canlı gösterim için 0.3)")
+    p.add_argument("--esik", type=float, default=ESIK, help="Güven eşiği (canlı gösterim için 0.4)")
     p.add_argument("--sonuc", type=Path, default=Path("olcum.json"))
     a = p.parse_args()
     if not 1 <= a.saniye <= 60:

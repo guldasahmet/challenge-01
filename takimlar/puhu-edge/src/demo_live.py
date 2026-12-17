@@ -99,16 +99,21 @@ def sunucu(adres, yayin, dur):
     return http
 
 
-def sikistir(panolar, yayin, dur):
+def sikistir(panolar, yayin, dur, hatalar):
     """JPEG sıkıştırma çıkarımı bekletmesin diye yalnız en son panoyu işler."""
     no = 0
-    while not dur.is_set():
-        yeni, pano = panolar.al(no)
-        if yeni != no:
-            no = yeni
-            ok, veri = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            if ok:
+    try:
+        while not dur.is_set():
+            yeni, pano = panolar.al(no)
+            if yeni != no:
+                no = yeni
+                ok, veri = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if not ok:
+                    raise RuntimeError("Yayın karesi JPEG'e çevrilemedi.")
                 yayin.koy(veri.tobytes())
+    except Exception as hata:
+        hatalar.append(hata)
+        dur.set()
 
 
 def dosyadan(yol, dur, tekrarla):
@@ -171,7 +176,7 @@ def main():
     p.add_argument("--genislik", type=int, default=640)
     p.add_argument("--yukseklik", type=int, default=480)
     p.add_argument("--fps", type=int, default=30, help="Kameradan istenen kare hızı")
-    p.add_argument("--esik", type=float, default=.30, help="Canlı gösterim güven eşiği")
+    p.add_argument("--esik", type=float, default=.40, help="Canlı gösterim güven eşiği")
     p.add_argument("--ardisik", action="store_true", help="Çıkarım boru hattını kapat")
     a = p.parse_args()
     if a.kamera and (a.source or a.kamera.parent != Path("/dev/v4l/by-id")):
@@ -195,9 +200,9 @@ def main():
             bitti.set()
 
     def durdur(*_):
-        if not dur.is_set():
+        if not signal.getitimer(signal.ITIMER_REAL)[0]:
             signal.alarm(3)  # Sürücü kapanışta da takılırsa son sınır.
-            dur.set()
+        dur.set()
 
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, durdur)
@@ -205,7 +210,7 @@ def main():
     http = sunucu(a.web, yayin, dur) if a.web else None
     panolar = SonKare()
     if http:
-        threading.Thread(target=sikistir, args=(panolar, yayin, dur), daemon=True).start()
+        threading.Thread(target=sikistir, args=(panolar, yayin, dur, hatalar), daemon=True).start()
     isci = threading.Thread(target=yakala, daemon=True)
     isci.start()
     zamanlar = deque()

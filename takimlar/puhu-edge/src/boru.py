@@ -82,9 +82,11 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
 
     isciler = [Thread(target=calistir, args=a)
                for a in ((hazirla, ilk), (iyilestir, orta), (tespit, son))]
-    for isci in isciler:
-        isci.start()
+    baslayan = []
     try:
+        for isci in isciler:
+            isci.start()
+            baslayan.append(isci)
         for tampon, zaman, boyut, p in al(son):
             kutu = None if tampon is None else uygulama.coz(p, boyut, esik)
             yield tampon, zaman, boyut, kutu
@@ -92,5 +94,5 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
                 bos.put(tampon)
     finally:
         dur.set()
-        for isci in isciler:
+        for isci in baslayan:
             isci.join()
