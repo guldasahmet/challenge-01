@@ -8,4 +8,4 @@
 
 `fp32.json` içinde `ana` yalnız algılayıcı eğitiminin, `ortak` teslim edilen ortak eğitimin ağırlıklarıdır. `ham` aydınlatmasız, `iyi` aydınlatılmış girdidir. Boy aralıkları 640 piksellik karede piksel cinsindendir. Her değer `[oran, hedef sayısı]` biçimindedir.
 
-Canlı kamera hızı 40 saniyelik koşuda `src/demo_live.py` çıktısındaki saniyelik kare sayılarından ölçüldü: ortalama 22,0 FPS, kameradan gösterime ortalama gecikme 98 ms. Yayın izlenmiyordu.
+Canlı kamera hızı 40 saniyelik koşuda `src/demo_live.py` çıktısındaki saniyelik kare sayılarından ölçüldü. Algılayıcı iki çekirdekte iki oturumla ortalama 28,0 FPS, kameradan gösterime gecikme 114 ms. Tek oturumla 22,0 FPS ve 98 ms. Yayın izlenmiyordu.

@@ -6,8 +6,8 @@
 
 | Doğruluk | Canlı hız | Hızlandırıcı kazancı |
 |---|---|---|
-| **0,796** mAP@0.5 | **22 FPS** | **202 kat** |
-| 85 gerçek, düşük parlaklıklı fotoğraf, kartta INT8 | USB kamera, 640×480, yayın izlenmezken | Algılayıcı: C7x 38,9 ms, CPU 7.849 ms |
+| **0,796** mAP@0.5 | **28 FPS** | **202 kat** |
+| 85 gerçek, düşük parlaklıklı fotoğraf, kartta INT8 | USB kamera, 640×480, yayın izlenmezken | Algılayıcı: C7x 38,9 ms, CPU 7.869 ms |
 
 <sub>Solda girdi, sağda kartta INT8 ile aydınlatılmış kare ve 0,40 eşiğindeki tespitler. Kareler test setinden, yalnız etiketlere bakılarak seçildi (iki sınıfı da içeren en karanlık iki yatay kare). Üstte sürücüye iki kutu çıktı, altta araç kaçırıldı. Fotoğraflar: Fabio Hossri ve aaronisnotcool, CC BY 2.0 ([atıflar](docs/atif.csv)).</sub>
 
@@ -72,7 +72,7 @@ Kamera için `kernel-module-uvcvideo` paketi gerekebilir. v2026.3 imajında haz�
 - **Test verisi:** `test-seti/` içinde 85 gerçek fotoğraf, 105 insan ve 68 araç kutusu. 70 karede en az bir hedef var, 15 kare boştur. İnsan 53, araç 41 karede bulunur. Hepsi parlaklık ölçütünü karşılar (ortalama gri düzey en çok 78, piksellerin en az yarısı 65 veya altında). Yapay karartma ve bulanıklaştırma yoktur. 37 kare Open Images resmî test, 13 kare resmî doğrulama bölümündendir. 35 kare resmî eğitim bölümünden ayrıldı, bu karelerin fotoğrafçılarının tüm kareleri eğitimden çıkarıldı. Kareler model sonuçlarına bakılmadan seçildi. Her aday büyütülüp tek tek incelendi. Yüzü veya plakası seçilebilen, yaşı belirsiz kişi içeren ya da etiketi eksik kareler elendi. Hedef 130 kareydi, uygun karanlık kare kalmadı ve ölçüt gevşetilmedi. Bu yüzden yakından görünen kişiler test setinde azdır. Küçük bir set olduğu için güven aralıkları geniştir. Ağırlık ve eşik seçiminde yalnız doğrulama kümesi kullanıldı.
 - **Eğitim süreci:** PyTorch 2 ile tek L4 GPU'da iki aşama: (a) algılayıcının TI ağırlıklarından ince ayarı, (b) aydınlatma ve algılamanın ortak ince ayarı, karelerin bir kısmında ışık yapay olarak azaltılarak. Eğitim karelerindeki eksik kutular YOLOX-x ile tamamlandı, bu ağ karta gitmez. İki aşama yaklaşık 4 saat sürdü. Her aşamanın en iyi ağırlığı doğrulama kümesiyle seçildi. Yolda bulunan dört hata ve düzeltmeleri [`training/`](training/README.md) altındadır.
 - **Hızlandırıcıya derleme:** edgeai-tidl-tools `11_00_06_00`, tensor bit = 8, kalibrasyon = 64 karanlık eğitim karesi, 5 iterasyon, accuracy_level = 1. Algılayıcının son dokuz evrişimi ve üç çıktısı 16 bittir, ağırlıklar kanal başına ölçeklenir. Kanal başına ölçek, bir ara denemede INT8 kaybını 4,2 puandan 0,6 puana indirdi. Teslim edilen modelde FP32 ile kart arasındaki fark 1,0 puandır. Docker ortamı ve komutlar [`training/tidl/`](training/tidl/README.md) altındadır.
-- **Hızlandırıcıda / CPU'da çalışan kısım:** Evrişim katmanlarının tamamı C7x-MMA'da çalışır: `gain_net` 17/17, `detector` 189/189 düğüm. CPU'ya düşen katman yoktur. Ön işlem, kazanç çarpımı, kutu çözümü ve NMS A53 çekirdeklerinde yapılır. `gain_net` ve `detector` iki ayrı C7x çekirdeğine atanır. Boru hattında aynı anda çalışırlar.
+- **Hızlandırıcıda / CPU'da çalışan kısım:** Evrişim katmanlarının tamamı C7x-MMA'da çalışır: `gain_net` 17/17, `detector` 189/189 düğüm. CPU'ya düşen katman yoktur. Ön işlem, kazanç çarpımı, kutu çözümü ve NMS A53 çekirdeklerinde yapılır. `gain_net` ve `detector` iki ayrı C7x çekirdeğine atanır. Canlı gösterimde algılayıcının ikinci bir oturumu da `gain_net` ile aynı çekirdekte çalışır. Boru hattında hepsi aynı anda çalışır.
 - **Hazır model kullanıldıysa:** Algılayıcı, TI [edgeai-modelzoo](https://github.com/TexasInstruments/edgeai-modelzoo) içindeki COCO ile eğitilmiş `yolox_s_lite` ağırlıklarından başlatıldı. Kendi YOLOX-Tiny modelimiz bu hazır modelin gerisinde kaldığı için bırakıldı. Sınıf çıktısı iki sınıfa indirildi, ağın tamamı bizim verimizle yeniden eğitildi. Eksik etiketleri tamamlamak için Megvii [YOLOX-x](https://github.com/Megvii-BaseDetection/YOLOX) kullanıldı (Apache-2.0). `gain_net` kendi tasarımımızdır, önceki sürümümüzden başladı.
 
 ## Sonuçlar
@@ -103,17 +103,18 @@ Gerçek karelerde hazır model bize çok yakındır, testte aradaki fark yalnız
 
 | Aşama | C7x ile | Yalnız CPU |
 |---|---|---|
-| `gain_net` | 10,6 ms | 189 ms |
-| `detector` | 38,9 ms | 7.849 ms |
+| `gain_net` | 10,6 ms | 188 ms |
+| `detector` | 38,9 ms | 7.869 ms |
 
 | Koşul | Sonuç |
 |---|---|
-| **Canlı kamera 640×480, boru hattı** | **22 FPS** |
-| Test seti, dosya okuma dahil boru hattı | 17,6 FPS |
+| **Canlı kamera 640×480, boru hattı** | **28 FPS** |
+| Tek test karesi tekrar tekrar, boru hattı (`src/olc.py`) | 26,0 FPS |
+| Test seti, dosya okuma dahil, tek algılayıcı oturumu | 17,6 FPS |
 | Test seti, kareler tek tek (`sonuc.json` içindeki `fps`) | 12,7 FPS |
 | Test seti, kare başına gecikme | ortalama 78,9 ms, p95 86,4 ms |
 
-Canlı hızı en yavaş aşama olan algılayıcı sınırlar (38,9 ms, en çok yaklaşık 25 FPS). Canlı ölçüm 40 saniyelik koşuda, yayın izlenmezken alındı. Kameradan gösterime gecikme ortalama 98 ms'dir. Önceki, daha küçük algılayıcımız 29,9 FPS veriyordu ama bu test setinde yalnız 0,479 aldı. Doğruluk için hızdan bu kadar vazgeçtik. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır. Doğrulama kümesinde 0,20–0,60 arasındaki eşikler denendi. İki sınıfın F1 ortalaması 0,40–0,50 arasında en yüksekti (0,72–0,73). Kaçırmamak öncelikli olduğu için bu aralığın en düşüğü seçildi. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
+Algılayıcı tek başına 38,9 ms sürer, bu da tek çekirdekte en çok yaklaşık 25 FPS demektir. Bu yüzden canlı gösterimde algılayıcının iki oturumu açılır, biri her C7x çekirdeğinde. Kareler sırayla iki çekirdeğe dağıtılır ve aynı sırayla toplanır. `gain_net` ikinci çekirdeği algılayıcıyla paylaşır. Bu düzenle kartta canlı hız 22'den 28 FPS'e çıktı, sınırı artık 30 FPS veren kameradır. Canlı ölçüm 40 saniyelik koşuda, yayın izlenmezken alındı. Kameradan gösterime gecikme ortalama 114 ms'dir. Doğruluk ölçümü kareleri tek tek işler, bu düzenden etkilenmez. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır. Doğrulama kümesinde 0,20–0,60 arasındaki eşikler denendi. İki sınıfın F1 ortalaması 0,40–0,50 arasında en yüksekti (0,72–0,73). Kaçırmamak öncelikli olduğu için bu aralığın en düşüğü seçildi. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
 
 ### Aydınlatma ağının etkisi
 

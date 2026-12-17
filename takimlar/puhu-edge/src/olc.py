@@ -13,7 +13,7 @@ from ortak import ESIK, ASAMALAR, Komut, Uygulama, baslat, goruntuler, oku
 def olc(a, cpu, kanal, sinir):
     try:
         kare = oku(a.goruntu or goruntuler(a.model.parent / "test-seti/goruntuler")[0])
-        uygulama = Uygulama(a.model, cpu)
+        uygulama = Uygulama(a.model, cpu, cift=not cpu)
         for _ in range(1 if cpu else 3):
             uygulama.calistir(kare, a.esik)
         yarim = min(a.saniye, sinir - monotonic() - 1) / 2

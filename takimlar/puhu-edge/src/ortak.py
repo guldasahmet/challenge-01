@@ -249,7 +249,7 @@ def tidl_hazir(acilis_payi=60):
         f"Kartı yeniden başlatıp tekrar çalıştırın.")
 
 
-def oturum(dizin, ad, cpu, girdi, ciktilar, kok):
+def oturum(dizin, ad, cpu, girdi, ciktilar, kok, cekirdek=None):
     saglayici = CPU if cpu else TIDL
     if saglayici not in ort.get_available_providers():
         raise RuntimeError(f"{saglayici} bulunamadı. CPU denemesi için --cpu verin.")
@@ -269,7 +269,7 @@ def oturum(dizin, ad, cpu, girdi, ciktilar, kok):
         dogrula(dizin, kok, ad)
         klasor = (kok / ad).resolve()
         liste.insert(0, (TIDL, {"artifacts_folder": str(klasor), "debug_level": "0",
-                                "core_number": str(CEKIRDEK[ad]),
+                                "core_number": str(cekirdek or CEKIRDEK[ad]),
                                 "tidl_tools_path": os.getenv("TIDL_TOOLS_PATH", "")}))
     ot = ort.InferenceSession(str(yol), sess_options=ayar, providers=liste)
     ot.disable_fallback()
@@ -292,7 +292,7 @@ class Tampon:
 
 
 class Uygulama:
-    def __init__(self, dizin, cpu, kok=None, *, is_parcacigi=4):
+    def __init__(self, dizin, cpu, kok=None, *, is_parcacigi=4, cift=False):
         cv2.setNumThreads(is_parcacigi)
         kok = kok or dizin / "artifacts"
         print(f"ONNX Runtime {ort.__file__}", flush=True)
@@ -301,6 +301,11 @@ class Uygulama:
         self.basliklar = {f"p{s}": [1, 7, 640 // s, 640 // s] for s in ADIMLAR}
         self.tespit = oturum(dizin, "detector", cpu, {"image": [1, 3, 640, 640]},
                              self.basliklar, kok)
+        # cift: boru hattında ikinci algılayıcı oturumu diğer C7x çekirdeğinde çalışır.
+        self.tespitler = [self.tespit]
+        if cift:
+            self.tespitler.append(oturum(dizin, "detector", cpu, {"image": [1, 3, 640, 640]},
+                                         self.basliklar, kok, cekirdek=CEKIRDEK["gain_net"]))
         self.etiket = "CPU" if cpu else "TIDL oturumu"
         self.havuz = ThreadPoolExecutor(4)
         self.tampon = Tampon()
@@ -339,8 +344,8 @@ class Uygulama:
         kazanc_uygula(tampon.ham, g, boyut, self.havuz)
         return an
 
-    def tespit_et(self, tampon, denetle=False):
-        p = self.tespit.run(list(self.basliklar), {"image": tampon.ham})
+    def tespit_et(self, tampon, denetle=False, ot=None):
+        p = (ot or self.tespit).run(list(self.basliklar), {"image": tampon.ham})
         if denetle:
             for (ad, sekil), veri in zip(self.basliklar.items(), p, strict=True):
                 cikti_dogrula(ad, veri, sekil)

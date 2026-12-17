@@ -8,7 +8,7 @@ import shutil
 import struct
 import socket
 import threading
-from time import monotonic
+from time import monotonic, sleep
 from zipfile import ZipFile
 import subprocess
 import sys
@@ -281,6 +281,56 @@ class Akis(unittest.TestCase):
         self.assertEqual(cv2.getNumThreads(), 4)
         uygulama.calistir(self.kare)
 
+    def test_algilayici_hatasi_kilitlemez(self):
+        # Bir algılayıcı hata verince hat durmalı ve hata tüketiciye ulaşmalı.
+        for canli, cift in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(canli=canli, cift=cift):
+                uygulama = Uygulama(self.d, True, is_parcacigi=1, cift=cift)
+                asil, sayac = uygulama.tespit_et, iter(range(10**6))
+
+                def tespit(*a, **k):
+                    if next(sayac) == 4:
+                        raise RuntimeError("c7x")
+                    sleep(.01)
+                    return asil(*a, **k)
+
+                kaynak = ((np.full_like(self.kare, i % 200), i) for i in range(10**6))
+                sonuc = []
+
+                def kos():
+                    try:
+                        for _ in akis(uygulama, kaynak, .3, threading.Event() if canli else None):
+                            pass
+                    except RuntimeError as hata:
+                        sonuc.append(hata)
+
+                with patch.object(uygulama, "tespit_et", side_effect=tespit):
+                    isci = threading.Thread(target=kos, daemon=True)
+                    isci.start()
+                    isci.join(10)
+                self.assertFalse(isci.is_alive(), "boru hattı kilitlendi")
+                self.assertEqual([str(h) for h in sonuc], ["c7x"])
+
+    def test_canli_bitis_isareti_atilmaz(self):
+        # Ortak çıkış doluyken bitiş işareti yeni kare yüzünden atılmamalı.
+        uygulama = Uygulama(self.d, True, is_parcacigi=1, cift=True)
+        asil = uygulama.tespit_et
+
+        def tespit(tampon, ot=None):
+            if ot is uygulama.tespitler[1]:
+                sleep(.2)
+            return asil(tampon, ot=ot)
+
+        with patch.object(uygulama, "tespit_et", side_effect=tespit):
+            for _ in range(3):
+                kaynak = ((np.full_like(self.kare, i), i) for i in range(9))
+                gelen = []
+                for _, i, _, _ in akis(uygulama, kaynak, .3, threading.Event()):
+                    gelen.append(i)
+                    sleep(.15)  # Yavaş tüketici: ortak çıkış dolar, eski girdiler atılır.
+                self.assertEqual(gelen, sorted(gelen))
+                self.assertEqual(gelen[-1], 8)
+
     def test_canli_opencv_ayari(self):
         baslat = threading.Thread.start
         for ek, sayi in [([], 1), (["--ardisik"], 4)]:
@@ -310,9 +360,10 @@ class Akis(unittest.TestCase):
             np.testing.assert_allclose(iyi, beklenen, atol=1e-6, rtol=0)
 
     def test_tampon_devri(self):
-        for ardisik in (True, False):
-            uygulama = Uygulama(self.d, True, is_parcacigi=4 if ardisik else 1)
-            kaynak = ((np.full_like(self.kare, i), i) for i in range(16))
+        for ardisik, cift in ((True, False), (False, False), (False, True)):
+            uygulama = Uygulama(self.d, True, is_parcacigi=4 if ardisik else 1, cift=cift)
+            self.assertEqual(len(uygulama.tespitler), 1 + cift)
+            kaynak = ((np.full_like(self.kare, i), i) for i in range(16 + cift))
             gelen = []
             for tampon, i, boyut, kutu in akis(uygulama, kaynak, .3, ardisik=ardisik):
                 gelen.append(i)
@@ -320,10 +371,14 @@ class Akis(unittest.TestCase):
                 self.assertEqual(len(kutu), 0)
                 self.assertTrue((tampon.bgr[:320] == i).all())
                 self.assertTrue((tampon.ham[:, :, :320] == np.float32(2*i/255)).all())
-            self.assertEqual(gelen, list(range(16)))
+            self.assertEqual(gelen, list(range(16 + cift)))
 
     def test_canli_son_kare(self):
-        uygulama = Uygulama(self.d, True, is_parcacigi=1)
+        for cift in (False, True):
+            with self.subTest(cift=cift):
+                self.canli_son_kare(Uygulama(self.d, True, is_parcacigi=1, cift=cift))
+
+    def canli_son_kare(self, uygulama):
         bitti = threading.Event()
 
         def kaynak():
@@ -336,6 +391,7 @@ class Akis(unittest.TestCase):
             self.assertTrue(bitti.wait(5))
             self.assertTrue((tampon.bgr[:320] == i).all())
             gelen.append(i)
+        self.assertEqual(gelen, sorted(gelen))
         self.assertEqual(gelen[-1], 19)
         self.assertLess(len(gelen), 20)
 

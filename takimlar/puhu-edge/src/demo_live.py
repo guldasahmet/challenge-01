@@ -186,7 +186,8 @@ def main():
         raise ValueError("--kamera için tek başına /dev/v4l/by-id/ altında bir aygıt belirtin.")
     if min(a.genislik, a.yukseklik, a.fps) <= 0 or not 0 <= a.esik <= 1:
         raise ValueError("Boyut ve kare hızı pozitif, eşik 0 ile 1 arasında olmalı.")
-    uygulama = Uygulama(a.model, a.cpu, is_parcacigi=4 if a.ardisik else 1)
+    uygulama = Uygulama(a.model, a.cpu, is_parcacigi=4 if a.ardisik else 1,
+                        cift=not (a.cpu or a.ardisik))
     dur, bitti = threading.Event(), threading.Event()
     ham, yayin = SonKare(), SonKare()
     hatalar = []
