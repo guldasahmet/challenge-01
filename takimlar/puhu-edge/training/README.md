@@ -4,7 +4,7 @@ T3 Gemstone O1 için iki statik ONNX ağı üretir. Eğitim Python 3.10–3.12 v
 
 ## Kaynaklar ve kullanım hakları
 
-[Open Images V7 açıklamasına](https://storage.googleapis.com/openimages/web/factsfigures_v7.html#licenses) göre Google LLC etiketleri [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) lisansıyla sunar. Görüntüler [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) olarak listelenir. Sağlayıcı tek tek fotoğrafların lisans durumunu garanti etmez. Teslimden önce her fotoğrafın kaynak sayfasını, haklarını ve gizliliğini denetleyin. Veri atfında **Google LLC, Open Images V7, CC BY 4.0** bilgisini ve yukarıdaki bağlantıları koruyun. Bu çalışmada sınıflar birleştirilir, kutular döndürülüp YOLO biçimine çevrilir ve görüntüler anonimleştirilir.
+[Open Images V7 açıklamasına](https://storage.googleapis.com/openimages/web/factsfigures_v7.html#licenses) göre Google LLC etiketleri [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) lisansıyla sunar. Görüntüler [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) olarak listelenir. Sağlayıcı tek tek fotoğrafların lisans durumunu garanti etmez. Teslimden önce her fotoğrafın kaynak sayfasını, haklarını ve gizliliğini denetleyin. Veri atfında **Google LLC, Open Images V7, CC BY 4.0** bilgisini ve yukarıdaki bağlantıları koruyun. Bu çalışmada sınıflar birleştirilir, kutular döndürülüp YOLO biçimine çevrilir. Önceki akış eğitim kopyalarında yüz ve plakaları bulanıklaştırıyordu. Güncel test setinde yüzü veya plakası seçilebilen kareler bulanıklaştırılmak yerine elendi.
 
 Yalnız CC BY 2.0 adresi, dolu yazar ve kaynak sayfası bulunan satırlar kabul edilir. Her bölümdeki `ATIF.csv` kimlik, yazar, başlık, kaynak sayfası, lisans ve değişiklikleri içerir. Kaynaktaki serbest metinleri elektronik tabloda metin olarak açın. Atıf dosyaları ve fotoğraflar çalışma çıktısıdır, depoya koymayın.
 
@@ -54,13 +54,13 @@ Son iki eğitim tek L4 GPU'da toplam yaklaşık 4 saat sürdü. Bizim koşumuzda
 | İnce ayarlı, ham görüntü | 0,708 | 0,779 | 0,743 |
 | **Ortak eğitimli, aydınlatılmış (teslim edilen)** | 0,700 | 0,784 | 0,742 |
 
-Ortak eğitimde dönem, üç ışık düzeyindeki aydınlatılmış mAP@0.5 ortalamasıyla seçildi (30 dönemin 24.'sü). Test karelerine bakılmadı.
+Işık azaltılmış satırlar eğitimden sonra ayrı ölçüldü, ana README ile aynı yöntemdir. Ortak eğitimde dönem, üç ışık düzeyindeki aydınlatılmış mAP@0.5 ortalamasıyla seçildi (30 dönemin 24.'sü). Test karelerine bakılmadı.
 
 | Kalan ışık | Ham görüntü | Aydınlatılmış |
 |---|---|---|
 | Tamamı | 0,741 | 0,742 |
-| 1/4 | 0,711 | 0,715 |
-| 1/16 | 0,634 | 0,641 |
+| 1/4 | 0,720 | 0,727 |
+| 1/16 | 0,670 | 0,680 |
 
 ## Önceki akış (YOLOX-Tiny)
 
@@ -164,7 +164,7 @@ Düzeltme üç parçadır:
 
 - `asil_kareler.py` eğitim ve doğrulama karelerini bulanıksız asıllarıyla değiştirir. Model seçimi artık bulanıksız karelerle yapılır.
 - `ortak.py` içindeki `bulanik_ornek` eğitim sırasında kişi başlarının %30'unu bulanıklaştırır, karelerin %30'unda da ilgisiz yerlere sahte bulanık bölge koyar. Böylece bulanıklık tek başına insan işareti olmaz.
-- Test sonucu hem yayımlanan (bulanık) hem asıl (bulanıksız) karelerde ölçülür. Asıl kareler gizlilik nedeniyle yayımlanmaz.
+- O sürümde test sonucu hem yayımlanan (bulanık) hem asıl (bulanıksız) karelerde ölçüldü. Güncel test seti doğrudan bulanıksız karelerden oluşur.
 
 Üçüncü koşu ikinci koşunun algılayıcısından ve kazanç ağından başladı. Komutu `--algilayici tiny --dakika 115 --parti 12` ile verildi. a aşaması 11, c aşaması 6 dönem, toplam koşu 93 dakika sürdü (tek T4).
 

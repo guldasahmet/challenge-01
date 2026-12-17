@@ -22,7 +22,7 @@ kamera → 160×160 küçük kopya → gain_net (C7x) → 640×640 kazanç harit
        → 640×640 kare × kazanç haritası → detector (C7x) → kutular → NMS
 ```
 
-1. **`gain_net`** küçük kopyaya bakıp her piksel için bir kazanç değeri üretir. Görüntüyü baştan çizmez, yalnızca hangi bölgenin ne kadar aydınlatılacağını söyler. Bu yüzden hızlıdır ve görüntüde olmayan ayrıntı uydurmaz.
+1. **`gain_net`** küçük kopyaya bakıp her piksel için bir kazanç değeri üretir. Görüntüyü baştan çizmez, yalnızca hangi bölgenin ne kadar aydınlatılacağını söyler. Bu yüzden hızlıdır. Yalnız var olan pikselleri ölçeklediği için sahneye yeni nesne çizemez.
 2. **`detector`** aydınlatılmış karede iki sınıfı bulur: `Insan` ve `Arac`.
 
 Uygulamanın kartta çalışmasının nedeni sahadaki koşullardır. Afet bölgesinde internet çoğu zaman yoktur, görüntü aktarımı gecikme ekler. Çıkarım kartta yapıldığı için görüntüyü dışarıdaki bir sunucuya göndermek gerekmez. İsteğe bağlı canlı yayın görüntüyü yalnız yerel ağa açar.
@@ -69,7 +69,7 @@ Kamera için `kernel-module-uvcvideo` paketi gerekebilir. v2026.3 imajında haz�
 - **Görev türü:** Nesne tespiti, iki sınıf (`Insan`, `Arac`)
 - **Başarım metriği ve gerekçesi:** mAP@0.5. Arama kurtarmada öncelik, kişinin veya aracın varlığını ve yaklaşık yerini bulmaktır. Kutunun piksel hassasiyeti ikincildir, bu nedenle 0,5 örtüşme eşiği yeterlidir. Ortalama kesinlik tek bir güven eşiğine bağlı kalmadan hem kaçırılan hem yanlış bulunan hedefleri yansıtır. İki sınıfın eşit ağırlıkla ortalaması, sayıca fazla olan sınıfın sonucu gizlemesini önler.
 - **Eğitim verisi:** Open Images V7 resmî eğitim bölümünden 34.877 kare (29.526'sı karanlık, 33.162'sinde insan, 6.767'sinde araç var). Doğrulama için ayrı 400 karanlık kare kullanıldı. Etiketi veya makine tahmini çocuk içeren kareler elendi. Test ve doğrulama karelerinin fotoğrafçılarına ait hiçbir kare eğitimde yoktur. Ayrıntılar [`training/README.md`](training/README.md) içinde.
-- **Test verisi:** `test-seti/` içinde 85 gerçek fotoğraf, 105 insan ve 68 araç kutusu. 70 karede en az bir hedef var, 15 kare boştur. İnsan 53, araç 41 karede bulunur. Hepsi parlaklık ölçütünü karşılar (ortalama gri düzey en çok 78, piksellerin en az yarısı 65 veya altında). Yapay karartma ve bulanıklaştırma yoktur. 37 kare Open Images resmî test, 13 kare resmî doğrulama bölümündendir. 35 kare resmî eğitim bölümünden ayrıldı, bu karelerin fotoğrafçılarının tüm kareleri eğitimden çıkarıldı. Kareler model sonuçlarına bakılmadan seçildi. Her aday büyütülüp tek tek incelendi. Yüzü veya plakası seçilebilen, yaşı belirsiz kişi içeren ya da etiketi eksik kareler elendi. Hedef 130 kareydi, uygun karanlık kare kalmadı ve ölçüt gevşetilmedi. Bu yüzden yakından görünen, yüzü seçilebilen kişiler test setinde azdır. Küçük bir set olduğu için güven aralıkları geniştir. Ağırlık ve eşik seçiminde yalnız doğrulama kümesi kullanıldı.
+- **Test verisi:** `test-seti/` içinde 85 gerçek fotoğraf, 105 insan ve 68 araç kutusu. 70 karede en az bir hedef var, 15 kare boştur. İnsan 53, araç 41 karede bulunur. Hepsi parlaklık ölçütünü karşılar (ortalama gri düzey en çok 78, piksellerin en az yarısı 65 veya altında). Yapay karartma ve bulanıklaştırma yoktur. 37 kare Open Images resmî test, 13 kare resmî doğrulama bölümündendir. 35 kare resmî eğitim bölümünden ayrıldı, bu karelerin fotoğrafçılarının tüm kareleri eğitimden çıkarıldı. Kareler model sonuçlarına bakılmadan seçildi. Her aday büyütülüp tek tek incelendi. Yüzü veya plakası seçilebilen, yaşı belirsiz kişi içeren ya da etiketi eksik kareler elendi. Hedef 130 kareydi, uygun karanlık kare kalmadı ve ölçüt gevşetilmedi. Bu yüzden yakından görünen kişiler test setinde azdır. Küçük bir set olduğu için güven aralıkları geniştir. Ağırlık ve eşik seçiminde yalnız doğrulama kümesi kullanıldı.
 - **Eğitim süreci:** PyTorch 2 ile tek L4 GPU'da iki aşama: (a) algılayıcının TI ağırlıklarından ince ayarı, (b) aydınlatma ve algılamanın ortak ince ayarı, karelerin bir kısmında ışık yapay olarak azaltılarak. Eğitim karelerindeki eksik kutular YOLOX-x ile tamamlandı, bu ağ karta gitmez. İki aşama yaklaşık 4 saat sürdü. Her aşamanın en iyi ağırlığı doğrulama kümesiyle seçildi. Yolda bulunan dört hata ve düzeltmeleri [`training/`](training/README.md) altındadır.
 - **Hızlandırıcıya derleme:** edgeai-tidl-tools `11_00_06_00`, tensor bit = 8, kalibrasyon = 64 karanlık eğitim karesi, 5 iterasyon, accuracy_level = 1. Algılayıcının son dokuz evrişimi ve üç çıktısı 16 bittir, ağırlıklar kanal başına ölçeklenir. Kanal başına ölçek, bir ara denemede INT8 kaybını 4,2 puandan 0,6 puana indirdi. Teslim edilen modelde FP32 ile kart arasındaki fark 1,0 puandır. Docker ortamı ve komutlar [`training/tidl/`](training/tidl/README.md) altındadır.
 - **Hızlandırıcıda / CPU'da çalışan kısım:** Evrişim katmanlarının tamamı C7x-MMA'da çalışır: `gain_net` 17/17, `detector` 189/189 düğüm. CPU'ya düşen katman yoktur. Ön işlem, kazanç çarpımı, kutu çözümü ve NMS A53 çekirdeklerinde yapılır. `gain_net` ve `detector` iki ayrı C7x çekirdeğine atanır. Boru hattında aynı anda çalışırlar.
@@ -85,7 +85,7 @@ Tüm kart ölçümleri kendi kartımızda alındı. Komut: `sudo python3 olcum/c
 | Dizüstü, FP32 | 0,825 | 0,787 | 0,806 |
 | Önceki modelimiz, kart, TIDL INT8 | 0,450 | 0,507 | 0,479 |
 
-FP32 sonucunun %95 güven aralığı 0,735–0,880'dir (1.000 bootstrap tekrarı). Set küçük olduğu için aralık geniştir. Aynı model 400 doğrulama karesinde 0,742 verdi. Test setinde yüzü seçilebilen yakın kişiler az olduğundan sahadaki başarım daha düşük olabilir.
+FP32 sonucunun %95 güven aralığı 0,735–0,880'dir (1.000 bootstrap tekrarı). Set küçük olduğu için aralık geniştir. Aynı model 400 doğrulama karesinde 0,742 verdi. Test setinde yakından görünen kişiler az olduğundan sahadaki başarım farklı olabilir.
 
 ### Hazır modele göre kazanç: karanlık arttıkça büyüyor
 
@@ -97,7 +97,7 @@ Aynı kareler, FP32, mAP@0.5. Işık doğrusal RGB'de azaltıldı, foton ve okum
 | 1/4 | 0,680 | **0,772** | 0,660 | **0,727** |
 | 1/16 | 0,543 | **0,714** | 0,535 | **0,680** |
 
-Gerçek karelerde hazır model bize yakındır, testteki fark ölçüm belirsizliğinin içindedir. Işık azaldıkça hazır modelin başarımı hızla düşer, bizim sistem ise düşük ışıkta eğitildiği için daha yavaş kaybeder. 1/16 ışıkta fark testte 0,17, doğrulamada 0,15 puandır.
+Gerçek karelerde hazır model bize çok yakındır, testte aradaki fark yalnız 0,007'dir. Işık azaldıkça hazır modelin başarımı hızla düşer, bizim sistem daha yavaş kaybeder. 1/16 ışıkta mAP farkı testte 0,171, doğrulamada 0,145'tir. Eğitimde ışığı azaltılmış kareler kullanılması bunun olası nedenidir, bunu ayrı bir deneyle sınamadık.
 
 ### Hız
 
@@ -113,7 +113,7 @@ Gerçek karelerde hazır model bize yakındır, testteki fark ölçüm belirsizl
 | Test seti, kareler tek tek (`sonuc.json` içindeki `fps`) | 12,7 FPS |
 | Test seti, kare başına gecikme | ortalama 78,9 ms, p95 86,4 ms |
 
-Canlı hızı en yavaş aşama olan algılayıcı sınırlar (38,9 ms, en çok yaklaşık 25 FPS). Canlı ölçüm 40 saniyelik koşuda, yayın izlenmezken alındı. Kameradan gösterime gecikme ortalama 98 ms'dir. Önceki, daha küçük algılayıcımız 29,9 FPS veriyordu ama bu test setinde yalnız 0,479 aldı. Doğruluk için hızdan bu kadar vazgeçtik. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır. Doğrulama kümesinde 0,20–0,60 arasındaki eşikler denendi, 0,40–0,45 kesinlik ve duyarlılık arasında en dengeli sonucu verdi. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
+Canlı hızı en yavaş aşama olan algılayıcı sınırlar (38,9 ms, en çok yaklaşık 25 FPS). Canlı ölçüm 40 saniyelik koşuda, yayın izlenmezken alındı. Kameradan gösterime gecikme ortalama 98 ms'dir. Önceki, daha küçük algılayıcımız 29,9 FPS veriyordu ama bu test setinde yalnız 0,479 aldı. Doğruluk için hızdan bu kadar vazgeçtik. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır. Doğrulama kümesinde 0,20–0,60 arasındaki eşikler denendi. İki sınıfın F1 ortalaması 0,40–0,50 arasında en yüksekti (0,72–0,73). Kaçırmamak öncelikli olduğu için bu aralığın en düşüğü seçildi. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
 
 ### Aydınlatma ağının etkisi
 
@@ -125,7 +125,7 @@ Aynı algılayıcıyla ham ve aydınlatılmış görüntü karşılaştırıldı
 | 1/4 | 0,720 | 0,727 | 0,765 | 0,772 |
 | 1/16 | 0,670 | 0,680 | 0,736 | 0,714 |
 
-Aydınlatmanın tespite katkısı **ölçülebilir değildir**. Doğrulamada en karanlık koşulda 0,010 önde (farkın %95 aralığı 0 ile 0,021), testte aynı koşulda 0,022 geride (−0,053 ile 0,008). Önceki sürümde aydınlatma tespiti bozuyordu. İki ağı birlikte eğitince bu kayıp kapandı. Ağın asıl işi operatörün karanlık sahneyi görebilmesidir. Bu görüntü tespit doğruluğundan bir şey kaybetmeden sağlanır.
+Aydınlatmanın tespite **anlamlı bir katkısı gösterilemedi**. Doğrulamada en karanlık koşulda 0,010 önde (farkın %95 aralığı −0,000 ile 0,021), testte aynı koşulda 0,022 geride (−0,053 ile 0,008). Tüm karşılaştırmalarda farkın güven aralığı sıfırı içerir. Önceki sürümde aydınlatma tespiti belirgin biçimde bozuyordu, iki ağı birlikte eğitince bu büyük kayıp ortadan kalktı. Ağın asıl işi operatörün karanlık sahneyi görebilmesidir.
 
 ### Bilinen sınırlar
 
