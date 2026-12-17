@@ -43,6 +43,13 @@ def algilayicilar():
     return modeller
 
 
+def bulanik(bolge):
+    bh, bw = bolge.shape[:2]
+    if bh and bw:
+        kucuk = cv2.resize(bolge, (6, 4), interpolation=cv2.INTER_AREA)
+        bolge[:] = cv2.resize(cv2.GaussianBlur(kucuk, (5, 5), 1.5), (bw, bh))
+
+
 def gizle(im, modeller, kutular, gizli=()):
     h, w = im.shape[:2]
     s = min(1., 416/max(h, w))
@@ -57,11 +64,8 @@ def gizle(im, modeller, kutular, gizli=()):
         if c == 0:
             alanlar.append(((x-a/2)*w, (y-b/2)*h, a*w, .27*b*h))
     for x, y, a, b in alanlar:
-        bolge = im[max(0, int(y-.18*b)):int(y+1.18*b)+1,
-                   max(0, int(x-.18*a)):int(x+1.18*a)+1]
-        bh, bw = bolge.shape[:2]
-        kucuk = cv2.resize(bolge, (6, 4), interpolation=cv2.INTER_AREA)
-        bolge[:] = cv2.resize(cv2.GaussianBlur(kucuk, (5, 5), 1.5), (bw, bh))
+        bulanik(im[max(0, int(y-.18*b)):int(y+1.18*b)+1,
+                   max(0, int(x-.18*a)):int(x+1.18*a)+1])
     return len(alanlar)
 
 

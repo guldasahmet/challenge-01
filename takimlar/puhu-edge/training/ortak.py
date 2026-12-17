@@ -5,7 +5,7 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import Dataset
 
-from veri_hazirla import oku, yollar, ozet
+from veri_hazirla import bulanik, oku, yollar, ozet
 
 ADIM = (8, 16, 32)
 
@@ -24,6 +24,21 @@ def kirp(im, y):
     yeni -= [l, t, l, t]
     y[:, 1:] = np.concatenate(((yeni[:, :2]+yeni[:, 2:])/2, yeni[:, 2:]-yeni[:, :2]), 1)/[cw, ch, cw, ch]
     return im[t:t+ch, l:l+cw], y[(yeni[:, 2:]-yeni[:, :2] > 2).all(1)]
+
+
+def bulanik_ornek(im, y):
+    """Bulanık bölge insan ipucu olmasın: bazen baş, bazen ilgisiz yerler bulanıklaşır."""
+    h, w = im.shape[:2]
+    if np.random.rand() < .3:
+        for c, a, b, bw, bh in y:
+            if c == 0 and np.random.rand() < .8:
+                bulanik(im[max(0, int((b-bh/2-.05*bh)*h)):int((b-bh/2+.32*bh)*h)+1,
+                           max(0, int((a-.68*bw)*w)):int((a+.68*bw)*w)+1])
+    if np.random.rand() < .3:
+        for _ in range(np.random.randint(1, 5)):
+            bw, bh = (np.random.uniform(.03, .35, 2)*[w, h]).astype(int)+2
+            l, t = np.random.randint(max(1, w-bw)), np.random.randint(max(1, h-bh))
+            bulanik(im[t:t+bh, l:l+bw])
 
 
 class Veri(Dataset):
@@ -58,6 +73,8 @@ class Veri(Dataset):
         im = cv2.imread(str(jpg))
         y = etiket.copy()
         boy = 640
+        if self.egitim:
+            bulanik_ornek(im, y)
         if self.egitim and np.random.rand() < .7:
             im, y = kirp(im, y)
             boy = round(640*np.random.uniform(.6, 1))

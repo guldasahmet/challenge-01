@@ -24,8 +24,8 @@ Yalnız CC BY 2.0 adresi, dolu yazar ve kaynak sayfası bulunan satırlar kabul 
 Dosyaları Colab'da aynı dizine koyun. Terminalde bu dizinden çalıştırın. Eğitim için CUDA gerekir. Python ortamını proje dışında tutun.
 
 ```bash
-python -m venv /tmp/gecegor
-/tmp/gecegor/bin/python -m pip install -r requirements.txt
+uv venv --python 3.12 /tmp/gecegor  # Colab'ın Python 3.13 sürümünde torch 2.5.1 ortamı kurulamıyor
+uv pip install --python /tmp/gecegor/bin/python -r requirements.txt
 /tmp/gecegor/bin/python -m unittest -v
 /tmp/gecegor/bin/python colab_calistir.py --duman --cikti /tmp/gecegor-deneme
 ```
@@ -37,19 +37,22 @@ Yalnız CPU için gereksinimlerden önce `/tmp/gecegor/bin/python -m pip install
 İlk komut yalnız veriyi hazırlar. Günlükte “Veri hazır” görüldüğünde ikinci komutu başlatın. Günlük için çıktı dizininin dışında bir yol kullanın.
 
 ```bash
-nohup /tmp/gecegor/bin/python -u colab_calistir.py --cikti /content/sonuc --hazirla </dev/null >/content/hazirla.log 2>&1 &
+nohup /tmp/gecegor/bin/python -u colab_calistir.py --cikti /content/sonuc --algilayici tiny --hazirla </dev/null >/content/hazirla.log 2>&1 &
 tail -f /content/hazirla.log
 ```
 
 ```bash
 /tmp/gecegor/bin/python -u eksik_tara.py /content/sonuc
+/tmp/gecegor/bin/python -u asil_kareler.py /content/sonuc
 nohup /tmp/gecegor/bin/python -u colab_calistir.py --cikti /content/sonuc --algilayici tiny --dakika 375 --parti 12 --isci 2 </dev/null >/content/egitim.log 2>&1 &
 tail -f /content/egitim.log
 ```
 
+`asil_kareler.py` eğitim ve doğrulama karelerini bulanıksız asıllarıyla değiştirir. Yayımlanan test karelerine dokunmaz. Bu adım atlanırsa model insanı değil, başına konan bulanık dikdörtgeni öğrenir (en alttaki bölüm). Bu kareler dağıtılmaz.
+
 `eksik_tara.py` eğitimden önce bir kez çalışır ve `yoksay.json` üretir. Dosya yoksa eksik etiketli karelerdeki her etiketsiz nesne arka plan sayılır.
 
-Çıktı dizinine `baslangic.pt` konursa a aşaması COCO yerine o algılayıcıdan ve düşük öğrenme hızıyla başlar. `b.pt` konursa kazanç ağı yeniden eğitilmez. Teslim edilen ağırlıklar bu yolla iki koşuda üretildi, ayrıntı en alttadır.
+Çıktı dizinine `baslangic.pt` konursa a aşaması COCO yerine o algılayıcıdan ve düşük öğrenme hızıyla başlar. `b.pt` konursa kazanç ağı yeniden eğitilmez. Teslim edilen ağırlıklar bu yolla üç koşuda üretildi, ayrıntı en alttadır.
 
 Aynı dizinde eşzamanlı iki süreç çalıştırmayın. Kesintide aynı komutu tekrar verin. İndirme yarım CSV'ye bayt aralığıyla devam eder. Tablolar yeniden taranır, tam üstveri ağdan okunur. Tamamlanan görüntülerin özetleri ve işleme sonuçları `havuz/` altında saklanır. Ham fotoğraf diske yazılmaz. Hazırlama bittiğinde `manifest.json` oluşur. Sonraki çalıştırmalar hazırlamayı atlar. Çevrimdışı kullanım için yukarıdaki tablo yollarını ve CVDF bölüm dizinlerini aynı kökün altına koyup her komuta `--kaynak /veri/kok` ekleyin. Kaynağı koşu boyunca değiştirmeyin. `nohup` terminal kapanmasına yardımcı olur. Colab sanal makinesi silinirse yerel dosyalar kaybolur.
 
@@ -85,21 +88,36 @@ Gerçek test yalnız onaydan sonra `test-seti/{goruntuler/,etiketler/,siniflar.t
 
 - RGB görüntü oranı korunarak sol üste yerleştirilir. Sağ ve alt dolgu 114/255 kalır. Kazanç girdisi 640 kare üzerinde 4×4 ortalamadır. Çarpma ve [0,1] kırpma ağların dışındadır. Kartta aynı işlemi NumPy ile yapın ve dolguyu eski değerine döndürün.
 - COCO dosyasının SHA256 değeri doğrulanır. Ad ve boyutu uyan katmanlar aktarılır. Evrişimli giriş ve iki sınıflı çıkış yeniden öğrenilir. Algılayıcıda CSP, piramit, art arda altı 3×3 azami havuz ve ayrı sınıf/kutu dalları bulunur. Hedef ataması kutu alanının kareköküne göre 64 ve 160 piksel eşiklerinde seviye seçer. Merkez ile iki komşuya IoU, konum ve sınıf kayıpları uygulanır. Nesne kaybında zor negatiflerin ağırlığı artar.
-- Aşama a ham algılama, b yerel pozlama, renk, düzgünlük, yapı ve taşma kayıplarıyla gözetimsiz kazanç, c kırpılmış çarpım üzerinden ortak ince ayardır. Poz azaltma ve gürültü yaklaşık doğrusal RGB'de uygulanır. Karelerin %70'inde rastgele kırpma ve 0,6–1 ölçek, yarısında yatay çevirme kullanılır. Araç içeren kareler üç kat sık örneklenir. CUDA'da AMP, AdamW, ısınma, kosinüs azalma ve EMA kullanılır. Seçim yalnız doğrulamada yapılır. a ve c için mAP50, b için negatif ışık kaybı enbüyüklenir.
+- Aşama a ham algılama, b yerel pozlama, renk, düzgünlük, yapı ve taşma kayıplarıyla gözetimsiz kazanç, c kırpılmış çarpım üzerinden ortak ince ayardır. Poz azaltma ve gürültü yaklaşık doğrusal RGB'de uygulanır. Karelerin %70'inde rastgele kırpma ve 0,6–1 ölçek, yarısında yatay çevirme kullanılır. Araç içeren kareler üç kat sık örneklenir. CUDA'da AMP, AdamW, ısınma, kosinüs azalma ve EMA kullanılır. Seçim yalnız doğrulamada yapılır. a ve c için mAP50, b için negatif ışık kaybı en yüksek değere çıkarılır.
 - Eğitim komutundaki dakika bütçesinin %88'i eğitime ayrılır. Üç aşamanın payları %52, %16 ve %32, dönem üst sınırları 40, 15 ve 24'tür. Altı dönem iyileşme olmazsa aşama erken biter. Süre dolduğunda geçerli parti ve doğrulama tamamlanır. İndirme, doğrulama, dışa aktarma ve insan incelemesi kesin süre sınırına tabi değildir. Aynı ayarlarla tekrar çalıştırmak `son.pt` üzerinden son kaydedilmiş dönemden sürdürür. Kesilmiş dönem baştan yürür. Colab sıfırlanmasına karşı özel çıktı dizinini koruyun.
 - `a.pt`, `b.pt`, `c.pt` en iyi EMA durumlarıdır. `metrik.json` eğitim günlüğüdür. A ham model/ham giriş, B ham model/iyileştirilmiş giriş, C ortak model/ham giriş, D ortak model/iyileştirilmiş giriş kullanır. B, b aşamasının kazanç ağını, D ise c aşamasınınkini kullanır. Karta giden çift B ve D arasından yalnız doğrulama mAP50 değeriyle seçilir ve `onnx.json` içine yazılır. `ablasyon_val.json` ve `ablasyon_test.json` sınıf AP50 ve makro ortalama için 0–1 aralığında sonuç verir.
-- Çözümleme her adımda merkez için hücre indisi artı ham kaymayı adımla çarpar. Boyut için üstel dönüşüm adımla çarpılır. Skor iki sigmoidin çarpımıdır. Skor eşiği 0,001, sınıf başına NMS IoU eşiği 0,55 ve üst sınır 100 tahmindir. Bu eşik eğitim bittikten sonra doğrulama kümesinde 0,40–0,70 arasından seçildi. Eğitim sırasındaki dönem seçimi 0,65 ile yapılmıştı. IoU ≥ 0,5 eşleşmelerinden 101 noktalı AP hesaplanır. %95 aralıklar aynı görüntü örnekleriyle 1.000 bootstrap tekrarının yüzdelikleridir. Sınıfı eksik tekrarlarda ilgili AP ve ortalama tanımsızdır. Geçerli sayılar ayrıca yazılır.
+- Çözümleme her adımda merkez için hücre indisi artı ham kaymayı adımla çarpar. Boyut için üstel dönüşüm adımla çarpılır. Skor iki sigmoidin çarpımıdır. Skor eşiği 0,001, sınıf başına NMS IoU eşiği 0,55 ve üst sınır 100 tahmindir. Bu eşik eğitim bittikten sonra doğrulama kümesinde 0,40–0,70 arasından seçildi. Teslim edilen ağırlıklarda dönem seçimi de 0,55 ile yapıldı. IoU ≥ 0,5 eşleşmelerinden 101 noktalı AP hesaplanır. %95 aralıklar aynı görüntü örnekleriyle 1.000 bootstrap tekrarının yüzdelikleridir. Sınıfı eksik tekrarlarda ilgili AP ve ortalama tanımsızdır. Geçerli sayılar ayrıca yazılır.
 - `gain_net.onnx` için lowres [1,3,160,160] → gain [1,3,640,640], `detector.onnx` için image [1,3,640,640] → p8/p16/p32 [1,7,80/40/20,80/40/20]. Girişler float32 RGB 0–1, ham kanallar tx,ty,tw,th,obj,cls0,cls1 sırasındadır. Opset 11 kullanılır. BN katlanır. `onnx.json` işlem listesini, evrişim GMAC toplamını, IR sürümünü ve CPU sayısal farklarını içerir. Kart derlemesi ve TIDL hızlandırma oranı ayrıca ölçülmelidir.
 
-## İlk koşudaki hata ve düzeltmesi
+## Koşular, bulunan iki hata ve düzeltmeleri
+
+### 1. Kayıp maskesi çok genişti
 
 İlk koşuda doğrulama mAP50 11. dönemde 0,460 ile tepe yaptı, 34. dönemde 0,198'e düştü. En iyi dönemde bile insan AP50 0,779 iken araç AP50 0,141 kaldı. 400 doğrulama karesinde 0,2 güvenin üzerinde, gerçek araçla örtüşmeyen 11.896 araç tahmini vardı.
 
-Nedeni kayıp maskesiydi. Eksik doğrulanmış karelerde bütün arka plan ve karşı sınıf kaybı kapatılıyordu. Bu karelerde ağ yanlış tespit için ceza almıyor, insan kutusunun araç olmadığını da öğrenmiyordu. Maske yalnız şüpheli bölgelere daraltıldı, sınıf kaybı her karede açıldı, kırpma ve dengeli örnekleme eklendi. İkinci koşu ilk koşunun en iyi algılayıcısından ve kazanç ağından başladı. Komutu `--algilayici tiny --dakika 182` ile verildi, a aşaması 16, c aşaması 9 dönem sürdü.
+Eksik doğrulanmış karelerde bütün arka plan ve karşı sınıf kaybı kapatılıyordu. Bu karelerde ağ yanlış tespit için ceza almıyor, insan kutusunun araç olmadığını da öğrenmiyordu. Maske yalnız şüpheli bölgelere daraltıldı, sınıf kaybı her karede açıldı, kırpma ve dengeli örnekleme eklendi. İkinci koşu (`--dakika 182`) bulanık doğrulama kümesinde 0,655'e çıktı.
 
-| Doğrulama, 400 kare | Insan | Arac | mAP50 |
+### 2. Ağ insanı değil, gizlilik bulanıklığını öğrenmişti
+
+Gizlilik için eğitim, doğrulama ve test karelerinin hepsinde kişilerin baş bölgesi bulanıklaştırılmıştı. İkinci koşunun yüksek insan başarımı bundan geliyordu. Aynı test karelerinin bulanıksız asıllarında insan AP50 0,781 yerine 0,015 çıktı. Ağ, kişiyi başına konan bulanık dikdörtgenden tanıyordu. Doğrulama kümesi de aynı işlemden geçtiği için hata orada görünmedi.
+
+Düzeltme üç parçadır:
+
+- `asil_kareler.py` eğitim ve doğrulama karelerini bulanıksız asıllarıyla değiştirir. Model seçimi artık bulanıksız karelerle yapılır.
+- `ortak.py` içindeki `bulanik_ornek` eğitim sırasında kişi başlarının %30'unu bulanıklaştırır, karelerin %30'unda da ilgisiz yerlere sahte bulanık bölge koyar. Böylece bulanıklık tek başına insan işareti olmaz.
+- Test sonucu hem yayımlanan (bulanık) hem asıl (bulanıksız) karelerde ölçülür. Asıl kareler gizlilik nedeniyle yayımlanmaz.
+
+Üçüncü koşu ikinci koşunun algılayıcısından ve kazanç ağından başladı. Komutu `--algilayici tiny --dakika 115 --parti 12` ile verildi. a aşaması 11, c aşaması 6 dönem, toplam koşu 93 dakika sürdü (tek T4).
+
+| Bulanıksız doğrulama, 400 kare, FP32 | Insan | Arac | mAP50 |
 |---|---|---|---|
-| İlk koşu, a aşamasının en iyisi | 0,779 | 0,141 | 0,460 |
-| İkinci koşu, a aşaması | 0,857 | 0,441 | 0,649 |
-| İkinci koşu, c aşaması (teslim edilen) | 0,854 | 0,456 | 0,655 |
-| Aynı ağırlık, NMS eşiği 0,55 | 0,856 | 0,474 | 0,665 |
+| Üçüncü koşu, a aşaması 1. dönem | 0,200 | 0,448 | 0,324 |
+| Üçüncü koşu, a aşamasının en iyisi | 0,371 | 0,495 | 0,433 |
+| Üçüncü koşu, c aşaması (teslim edilen) | 0,381 | 0,494 | 0,438 |
+
+Asıl karelerdeki insan başarımı bulanık karelerdekinden hâlâ düşüktür. Yayımlanan test setindeki insan sonucu bu nedenle olduğundan iyi görünür. İkisi de ana [README](../README.md) içinde yan yana verilmiştir.
