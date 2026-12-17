@@ -1,0 +1,24 @@
+{
+  "metrik_adi": "mAP@0.5",
+  "metrik_degeri": 0.43661075804299676,
+  "fps": 10.859667786994004,
+  "gecikme_ort_ms": 92.08384820000131,
+  "gecikme_p95_ms": 102.55867580071936,
+  "ornek_sayisi": 130,
+  "ek_metrikler": {
+    "GT_Insan": 266,
+    "GT_Arac": 129,
+    "AP50_Insan": 0.33390940129169755,
+    "AP50_Arac": 0.539312114794296,
+    "on_islem_ort_ms": 24.453528553819453,
+    "on_islem_p95_ms": 32.28106580008898,
+    "gain_net_ort_ms": 10.621366284669001,
+    "gain_net_p95_ms": 10.885826800313225,
+    "kazanc_uygulama_ort_ms": 5.490194000021102,
+    "kazanc_uygulama_p95_ms": 7.479100999807997,
+    "detector_ort_ms": 24.88918058458624,
+    "detector_p95_ms": 26.788865300022735,
+    "cozum_nms_ort_ms": 26.629578776905525,
+    "cozum_nms_p95_ms": 29.982124300659052
+  }
+}
