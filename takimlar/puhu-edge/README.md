@@ -6,10 +6,10 @@
 
 | Doğruluk | Canlı hız | Hızlandırıcı kazancı |
 |---|---|---|
-| **0,589** mAP@0.5 | **29,9 FPS** | **189 kat** |
-| 130 gerçek, düşük parlaklıklı fotoğraf, kartta INT8. Aynı karelerin yayımlanmayan bulanıksız asıllarında **0,437** | USB kamera, 640×480, yayın izlenmezken | Algılayıcı: C7x 24,4 ms, CPU 4.624 ms |
+| **0,796** mAP@0.5 | **22 FPS** | **202 kat** |
+| 85 gerçek, düşük parlaklıklı fotoğraf, kartta INT8 | USB kamera, 640×480, yayın izlenmezken | Algılayıcı: C7x 38,9 ms, CPU 7.849 ms |
 
-<sub>Solda girdi, sağda karttaki INT8 çıktı. Kareler test setindendir, baş bölgeleri bilerek bulanıklaştırılmıştır. Fotoğraflar: Charlie Kaijo ve ANDRA Drag Racing, CC BY 2.0 ([atıflar](docs/atif.csv)).</sub>
+<sub>Solda girdi, sağda kartta INT8 ile aydınlatılmış kare ve 0,40 eşiğindeki tespitler. Kareler test setinden, yalnız etiketlere bakılarak seçildi (iki sınıfı da içeren en karanlık iki yatay kare). Üstte sürücüye iki kutu çıktı, altta araç kaçırıldı. Fotoğraflar: Fabio Hossri ve aaronisnotcool, CC BY 2.0 ([atıflar](docs/atif.csv)).</sub>
 
 ## Problem ve kullanım senaryosu
 
@@ -52,7 +52,6 @@ Canlı gösterim için:
 
 ```bash
 cd takimlar/puhu-edge
-# model/indir.txt içindeki üç dosyayı model/ altına indirin, sonra:
 sudo bash -c 'set -a; . /opt/t3-edgeai-env; set +a; ./kurulum.sh'
 sudo bash -c 'set -a; . /opt/t3-edgeai-env; set +a; python3 src/demo_live.py --web 0.0.0.0:8080'
 # Tarayıcıda http://<kart-adresi>:8080
@@ -64,68 +63,76 @@ Kamera için `kernel-module-uvcvideo` paketi gerekebilir. v2026.3 imajında haz�
 
 ## Model
 
-- **Mimari:** `gain_net` 17 düğümlü küçük evrişimli ağ, girdi 1×3×160×160, çıktı 1×3×640×640. `detector` YOLOX-Tiny türevi (5,0 milyon parametre, 7,3 GMAC), ReLU6 etkinleştirmeli, girdi 1×3×640×640, çıktılar 80, 40 ve 20 hücrelik üç ızgara. Çarpma, kutu çözümü ve NMS ağların dışındadır.
+- **Mimari:** `gain_net` 17 düğümlü küçük evrişimli ağ, girdi 1×3×160×160, çıktı 1×3×640×640. `detector`, TI'nin karta uygun hâle getirdiği YOLOX-S-Lite modelidir (13,3 GMAC). ReLU etkinleştirmelidir, girdi 1×3×640×640, çıktılar 80, 40 ve 20 hücrelik üç ızgara. Çarpma, kutu çözümü ve NMS ağların dışındadır.
 - **Model biçimi:** ONNX (opset 11) ve bunlardan derlenmiş TIDL 11.0 INT8 dosyaları
-- **Model dosyaları:** HuggingFace'te. Adresler ve SHA256 özetleri [`model/indir.txt`](model/indir.txt) içinde.
+- **Model dosyaları:** Depoda, [`model/`](model) altında: `gain_net.onnx`, `detector.onnx` ve derlenmiş `artifacts.zip`. İndirme gerekmez.
 - **Görev türü:** Nesne tespiti, iki sınıf (`Insan`, `Arac`)
 - **Başarım metriği ve gerekçesi:** mAP@0.5. Arama kurtarmada öncelik, kişinin veya aracın varlığını ve yaklaşık yerini bulmaktır. Kutunun piksel hassasiyeti ikincildir, bu nedenle 0,5 örtüşme eşiği yeterlidir. Ortalama kesinlik tek bir güven eşiğine bağlı kalmadan hem kaçırılan hem yanlış bulunan hedefleri yansıtır. İki sınıfın eşit ağırlıkla ortalaması, sayıca fazla olan sınıfın sonucu gizlemesini önler.
-- **Eğitim verisi:** Open Images V7 resmî eğitim bölümünden 15.000 kare (13.296'sında insan, 3.773'ünde araç var, 13.128'i karanlık). Doğrulama için ayrı 400 karanlık kare kullanıldı. Etiketi veya makine tahmini çocuk içeren kareler elendi. Kareler YOLO biçiminde etiketlidir. Ayrıntılar [`training/README.md`](training/README.md) içinde.
-- **Test verisi:** `test-seti/` içinde 130 gerçek fotoğraf, 266 insan ve 129 araç kutusu. Hepsi parlaklık ölçütünü karşılar (ortalama gri düzey en çok 78, piksellerin en az yarısı 65 veya altında). Çoğu gece veya loş ortamdır, birkaçı koyu nesnelerin kadrajı doldurduğu gündüz karesidir. Yapay karartma yoktur. Kişilerin başları, seçilebilen yüzler ve plakalar bulanıklaştırıldı. Kareler Open Images V7'nin resmî doğrulama ve test bölümlerinden gelir, eğitimde kullanılmadı, fotoğrafçıları da eğitim kümesinden çıkarıldı. 210 adayın tümü tek tek incelendi, gizlilik, yaş belirsizliği, etiket eksiği veya gerçekte karanlık olmama nedeniyle 79'u elendi. Ağırlık ve eşik seçiminde yalnız doğrulama kümesi kullanıldı. Aşağıda anlatılan bulanıklık hatası ise test karelerinin bulanıksız asıllarında fark edildi.
-- **Eğitim süreci:** PyTorch 2 ile tek T4 GPU'da üç aşama: (a) algılayıcı, (b) kazanç ağı, etiketsiz pozlama ve yapı kayıplarıyla, (c) ikisinin ortak ince ayarı. Her aşamanın en iyi ağırlığı doğrulama kümesiyle seçildi. Teslim edilen ağırlık üç koşunun sonucudur. Son iki koşu 141 ve 93 dakika sürdü, ikisi de bir öncekinin ağırlıklarından başladı. İlk koşuda kayıp maskesindeki bir hata sahte araç tespitlerine yol açtı. İkinci koşuda ağın insanı değil, gizlilik için bulanıklaştırılan başı öğrendiğini gördük ve bulanıksız karelerle yeniden eğittik. İki hatanın tanısı, kod ve komutlar [`training/`](training/README.md) altındadır.
-- **Hızlandırıcıya derleme:** edgeai-tidl-tools `11_00_06_00`, tensor bit = 8, kalibrasyon = 64 eğitim karesi, 5 iterasyon, accuracy_level = 1. Algılayıcının son dokuz evrişimi ve üç çıktısı 16 bittir. Bu seçim ara modelde nicemleme kaybını 3,3 puandan 0,9 puana indirdi, süre yaklaşık aynı kaldı. Docker ortamı ve komutlar [`training/tidl/`](training/tidl/README.md) altındadır.
-- **Hızlandırıcıda / CPU'da çalışan kısım:** Evrişim katmanlarının tamamı C7x-MMA'da çalışır: `gain_net` 17/17, `detector` 188/188 düğüm. CPU'ya düşen katman yoktur. Ön işlem, kazanç çarpımı, kutu çözümü ve NMS A53 çekirdeklerinde yapılır. `gain_net` ve `detector` iki ayrı C7x çekirdeğine atanır. Boru hattında aynı anda çalışırlar. Paralel ve sıralı çalışmanın sonuçları 130 test karesinde birebir aynı çıktı.
-- **Hazır model kullanıldıysa:** Algılayıcının omurgası, resmî [YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) COCO ağırlıklarıyla başlatıldı (proje lisansı Apache-2.0). Adı ve boyutu uyan katmanlar aktarıldı, giriş katmanı ve iki sınıflı çıkış yeniden eğitildi. `gain_net` sıfırdan eğitildi.
+- **Eğitim verisi:** Open Images V7 resmî eğitim bölümünden 34.877 kare (29.526'sı karanlık, 33.162'sinde insan, 6.767'sinde araç var). Doğrulama için ayrı 400 karanlık kare kullanıldı. Etiketi veya makine tahmini çocuk içeren kareler elendi. Test ve doğrulama karelerinin fotoğrafçılarına ait hiçbir kare eğitimde yoktur. Ayrıntılar [`training/README.md`](training/README.md) içinde.
+- **Test verisi:** `test-seti/` içinde 85 gerçek fotoğraf, 105 insan ve 68 araç kutusu. 70 karede en az bir hedef var, 15 kare boştur. İnsan 53, araç 41 karede bulunur. Hepsi parlaklık ölçütünü karşılar (ortalama gri düzey en çok 78, piksellerin en az yarısı 65 veya altında). Yapay karartma ve bulanıklaştırma yoktur. 37 kare Open Images resmî test, 13 kare resmî doğrulama bölümündendir. 35 kare resmî eğitim bölümünden ayrıldı, bu karelerin fotoğrafçılarının tüm kareleri eğitimden çıkarıldı. Kareler model sonuçlarına bakılmadan seçildi. Her aday büyütülüp tek tek incelendi. Yüzü veya plakası seçilebilen, yaşı belirsiz kişi içeren ya da etiketi eksik kareler elendi. Hedef 130 kareydi, uygun karanlık kare kalmadı ve ölçüt gevşetilmedi. Bu yüzden yakından görünen, yüzü seçilebilen kişiler test setinde azdır. Küçük bir set olduğu için güven aralıkları geniştir. Ağırlık ve eşik seçiminde yalnız doğrulama kümesi kullanıldı.
+- **Eğitim süreci:** PyTorch 2 ile tek L4 GPU'da iki aşama: (a) algılayıcının TI ağırlıklarından ince ayarı, (b) aydınlatma ve algılamanın ortak ince ayarı, karelerin bir kısmında ışık yapay olarak azaltılarak. Eğitim karelerindeki eksik kutular YOLOX-x ile tamamlandı, bu ağ karta gitmez. İki aşama yaklaşık 4 saat sürdü. Her aşamanın en iyi ağırlığı doğrulama kümesiyle seçildi. Yolda bulunan dört hata ve düzeltmeleri [`training/`](training/README.md) altındadır.
+- **Hızlandırıcıya derleme:** edgeai-tidl-tools `11_00_06_00`, tensor bit = 8, kalibrasyon = 64 karanlık eğitim karesi, 5 iterasyon, accuracy_level = 1. Algılayıcının son dokuz evrişimi ve üç çıktısı 16 bittir, ağırlıklar kanal başına ölçeklenir. Kanal başına ölçek, bir ara denemede INT8 kaybını 4,2 puandan 0,6 puana indirdi. Teslim edilen modelde FP32 ile kart arasındaki fark 1,0 puandır. Docker ortamı ve komutlar [`training/tidl/`](training/tidl/README.md) altındadır.
+- **Hızlandırıcıda / CPU'da çalışan kısım:** Evrişim katmanlarının tamamı C7x-MMA'da çalışır: `gain_net` 17/17, `detector` 189/189 düğüm. CPU'ya düşen katman yoktur. Ön işlem, kazanç çarpımı, kutu çözümü ve NMS A53 çekirdeklerinde yapılır. `gain_net` ve `detector` iki ayrı C7x çekirdeğine atanır. Boru hattında aynı anda çalışırlar.
+- **Hazır model kullanıldıysa:** Algılayıcı, TI [edgeai-modelzoo](https://github.com/TexasInstruments/edgeai-modelzoo) içindeki COCO ile eğitilmiş `yolox_s_lite` ağırlıklarından başlatıldı. Kendi YOLOX-Tiny modelimiz bu hazır modelin gerisinde kaldığı için bırakıldı. Sınıf çıktısı iki sınıfa indirildi, ağın tamamı bizim verimizle yeniden eğitildi. Eksik etiketleri tamamlamak için Megvii [YOLOX-x](https://github.com/Megvii-BaseDetection/YOLOX) kullanıldı (Apache-2.0). `gain_net` kendi tasarımımızdır, önceki sürümümüzden başladı.
 
 ## Sonuçlar
 
 Tüm kart ölçümleri kendi kartımızda alındı. Komut: `sudo python3 olcum/calistir.py --takim puhu-edge`
 
-| 130 kare | Insan AP50 | Arac AP50 | mAP@0.5 |
+| 85 test karesi | Insan AP50 | Arac AP50 | mAP@0.5 |
 |---|---|---|---|
-| **Kart, TIDL INT8, yayımlanan test seti** | 0,690 | 0,488 | **0,589** |
-| Dizüstü, FP32, yayımlanan test seti | 0,699 | 0,526 | 0,613 |
-| Kart, TIDL INT8, aynı karelerin bulanıksız asılları | 0,334 | 0,539 | 0,437 |
-| Dizüstü, FP32, aynı karelerin bulanıksız asılları | 0,336 | 0,582 | 0,459 |
+| **Kart, TIDL INT8** | 0,804 | 0,787 | **0,796** |
+| Dizüstü, FP32 | 0,825 | 0,787 | 0,806 |
+| Önceki modelimiz, kart, TIDL INT8 | 0,450 | 0,507 | 0,479 |
 
-**Sahadaki başarım için son iki satıra bakın.** Yayımlanan karelerde başlar gizlilik için bulanıktır ve bu bulanıklık ağın insanı bulmasını kolaylaştırır. Bulanıksız asılları gizlilik nedeniyle yayımlamıyoruz, bu yüzden o iki satır repodan tekrar üretilemez. FP32 değerlerinin %95 güven aralıkları sırasıyla 0,56–0,68 ve 0,40–0,53'tür (1.000 bootstrap tekrarı). Model seçimi 400 bulanıksız doğrulama karesiyle yapıldı, aynı model orada 0,438 verdi.
+FP32 sonucunun %95 güven aralığı 0,735–0,880'dir (1.000 bootstrap tekrarı). Set küçük olduğu için aralık geniştir. Aynı model 400 doğrulama karesinde 0,742 verdi. Test setinde yüzü seçilebilen yakın kişiler az olduğundan sahadaki başarım daha düşük olabilir.
+
+### Hazır modele göre kazanç: karanlık arttıkça büyüyor
+
+Aynı kareler, FP32, mAP@0.5. Işık doğrusal RGB'de azaltıldı, foton ve okuma gürültüsü eklendi. "Hazır model", TI'nin COCO ağırlıklarıdır. Araç sınıfları en yüksek skorla birleştirildi, eğitim yapılmadı.
+
+| Kalan ışık | Hazır model, test | **Bizim sistem, test** | Hazır model, doğrulama | **Bizim sistem, doğrulama** |
+|---|---|---|---|---|
+| Tamamı (gerçek kare) | 0,799 | **0,806** | 0,706 | **0,742** |
+| 1/4 | 0,680 | **0,772** | 0,660 | **0,727** |
+| 1/16 | 0,543 | **0,714** | 0,535 | **0,680** |
+
+Gerçek karelerde hazır model bize yakındır, testteki fark ölçüm belirsizliğinin içindedir. Işık azaldıkça hazır modelin başarımı hızla düşer, bizim sistem ise düşük ışıkta eğitildiği için daha yavaş kaybeder. 1/16 ışıkta fark testte 0,17, doğrulamada 0,15 puandır.
 
 ### Hız
 
 | Aşama | C7x ile | Yalnız CPU |
 |---|---|---|
-| `gain_net` | 10,6 ms | 187 ms |
-| `detector` | 24,4 ms | 4.624 ms |
+| `gain_net` | 10,6 ms | 189 ms |
+| `detector` | 38,9 ms | 7.849 ms |
 
 | Koşul | Sonuç |
 |---|---|
-| **Canlı kamera 640×480, boru hattı** | **29,9 FPS** |
-| Canlı kamera, yayın tarayıcıdan izlenirken çıkarım hızı | 29,4 FPS |
-| Test seti, dosya okuma dahil boru hattı | 18,2 FPS |
-| Test seti, kareler tek tek (`sonuc.json` içindeki `fps`) | 10,9 FPS |
-| Test seti, kare başına gecikme | ortalama 91,3 ms, p95 101,4 ms |
+| **Canlı kamera 640×480, boru hattı** | **22 FPS** |
+| Test seti, dosya okuma dahil boru hattı | 17,6 FPS |
+| Test seti, kareler tek tek (`sonuc.json` içindeki `fps`) | 12,7 FPS |
+| Test seti, kare başına gecikme | ortalama 78,9 ms, p95 86,4 ms |
 
-Canlı hızı kamera sınırlar. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır, doğrulama kümesinde 0,20, 0,30 ve 0,40 arasından seçildi. İzleyici yokken canlı gösterim dört A53 çekirdeğinin yaklaşık yarısını ve 305 MiB bellek kullandı. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
+Canlı hızı en yavaş aşama olan algılayıcı sınırlar (38,9 ms, en çok yaklaşık 25 FPS). Canlı ölçüm 40 saniyelik koşuda, yayın izlenmezken alındı. Kameradan gösterime gecikme ortalama 98 ms'dir. Önceki, daha küçük algılayıcımız 29,9 FPS veriyordu ama bu test setinde yalnız 0,479 aldı. Doğruluk için hızdan bu kadar vazgeçtik. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır. Doğrulama kümesinde 0,20–0,60 arasındaki eşikler denendi, 0,40–0,45 kesinlik ve duyarlılık arasında en dengeli sonucu verdi. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
 
 ### Aydınlatma ağının etkisi
 
-Aynı 130 kare, FP32, mAP@0.5. İkinci satır, ayrı eğitilmiş iki ağın art arda bağlanmasıdır.
+Aynı algılayıcıyla ham ve aydınlatılmış görüntü karşılaştırıldı (FP32, mAP@0.5).
 
-| Sistem | Yayımlanan kareler | Bulanıksız asılları |
-|---|---|---|
-| Yalnız algılayıcı, ham görüntü | 0,608 | 0,430 |
-| Aydınlatma + algılayıcı, ortak eğitim yok | 0,479 | 0,441 |
-| **Aydınlatma + algılayıcı, ortak eğitimli** | **0,613** | **0,459** |
+| Kalan ışık | Doğrulama, ham | Doğrulama, aydınlatılmış | Test, ham | Test, aydınlatılmış |
+|---|---|---|---|---|
+| Tamamı | 0,741 | 0,742 | 0,800 | 0,806 |
+| 1/4 | 0,720 | 0,727 | 0,765 | 0,772 |
+| 1/16 | 0,670 | 0,680 | 0,736 | 0,714 |
 
-Aydınlatmanın tespite katkısı **küçüktür ve her kümede görülmez**. Ortak eğitimli sistem, yalnız algılayıcıya göre bulanıksız test karelerinde 0,029 daha iyi sonuç verdi (farkın %95 aralığı 0,009–0,048). Yayımlanan karelerde ise fark ölçüm belirsizliğinin içindedir, doğrulama kümesinde 0,433'e karşı 0,438'dir. Ortak eğitim ek ince ayar da içerdiği için kazancın tamamı aydınlatmaya bağlanamaz. Işığı yapay olarak sekizde bire indirdiğimizde iki sistem yayımlanan karelerde 0,454 ve 0,450, bulanıksızlarda 0,351 ve 0,345 verdi. Arada ölçülebilir fark yoktur.
-
-Ağın asıl kazancı operatörün sahneyi görebilmesidir. Ortak eğitim, bu görüntüyü doğruluk kaybetmeden kullanmayı sağladı.
+Aydınlatmanın tespite katkısı **ölçülebilir değildir**. Doğrulamada en karanlık koşulda 0,010 önde (farkın %95 aralığı 0 ile 0,021), testte aynı koşulda 0,022 geride (−0,053 ile 0,008). Önceki sürümde aydınlatma tespiti bozuyordu. İki ağı birlikte eğitince bu kayıp kapandı. Ağın asıl işi operatörün karanlık sahneyi görebilmesidir. Bu görüntü tespit doğruluğundan bir şey kaybetmeden sağlanır.
 
 ### Bilinen sınırlar
 
-- Kadrajı dolduran araçlarda güven düşer, bazen üst üste iki kutu çıkar.
-- Uzak ve küçük kişiler sık kaçırılır. Bulanıksız doğrulama karelerinde 0,40 eşiğinde, 640 piksellik karede 96 pikselden kısa kişilerin %14'ü, 256 pikselden uzun kişilerin %63'ü bulundu.
-- Aynı eşikte insan kutularının yaklaşık %59'u, araç kutularının %54'ü etiketli bir hedefle örtüştü. Yanlış alarm beklenmelidir.
-- Test kareleri fotoğraftır, arama kurtarma görüntüsü değildir.
+- Uzak ve küçük kişiler sık kaçırılır. Doğrulama karelerinde 0,40 eşiğinde, 640 piksellik karede boyu 32 pikselden kısa kişilerin %12'si, 96–256 piksel arasındakilerin %86'sı bulundu.
+- Aynı eşikte doğrulamada insan tahminlerinin %71'i, araç tahminlerinin %72'si etiketli bir hedefle örtüştü. Yanlış alarm beklenmelidir.
+- Test kareleri fotoğraftır, arama kurtarma görüntüsü değildir. Yüzü seçilebilen yakın kişiler gizlilik nedeniyle test setinde azdır.
+- Işığın azaltıldığı ölçümler yapaydır. Gerçek kamera gürültüsü farklı olabilir.
 - Ölçümler v2026.3 imajında alındı.
 
 ## Demo videosu
@@ -134,7 +141,7 @@ Video çekilince buraya eklenecek.
 
 ## Bu yarışmadaki katkı
 
-Proje bu yarışma için geliştirilmiştir. Yarışma süresinde yapılanlar: kazanç haritası ağının tasarımı ve eğitimi, YOLOX-Tiny'nin C7x'e uygun hâle getirilmesi, iki ağın iki ayrı C7x çekirdeğine dağıtılması, karanlık kare seçimi ve gizlilik filtresi içeren veri hattı, INT8 derleme ortamı, dört aşamalı boru hattı ve canlı gösterim.
+Proje bu yarışma için geliştirilmiştir. Yarışma süresinde yapılanlar: kazanç haritası ağının tasarımı ve eğitimi, hazır TI algılayıcısının karanlık için ince ayarı ve aydınlatmayla ortak eğitimi, iki ağın iki ayrı C7x çekirdeğine dağıtılması, karanlık kare seçimi, gizlilik ve fotoğrafçı sızıntısı denetimi içeren veri hattı, INT8 derleme ortamı, dört aşamalı boru hattı ve canlı gösterim.
 
 ### Sıradaki adım
 
@@ -161,9 +168,10 @@ Bu araçlar geliştirmede kullanıldı. Uygulama çalışırken hiçbir dış hi
 |---|---|---|
 | [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) etiketleri, Google LLC | Eğitim ve test | CC BY 4.0 |
 | Open Images V7 fotoğrafları | Eğitim ve test | CC BY 2.0 olarak listeleniyor. Test karelerinin atıfları [`docs/atif.csv`](docs/atif.csv) içinde |
-| [YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) | Başlangıç ağırlıkları, mimari | Apache-2.0 |
+| [TI edgeai-modelzoo](https://github.com/TexasInstruments/edgeai-modelzoo) `yolox_s_lite` | Algılayıcının başlangıç ağırlıkları ve mimarisi | BSD-3-Clause türü ([TI LICENSE.md](https://github.com/TexasInstruments/edgeai-modelzoo/blob/main/LICENSE.md)) |
+| [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Megvii) | YOLOX mimarisi; YOLOX-x ile eğitimde eksik etiket tamamlama, karta gitmez | Apache-2.0 |
 | [Torchvision Faster R-CNN](https://github.com/pytorch/vision) | Eğitimde etiketsiz bölgeleri bulma, karta gitmez | BSD-3-Clause |
-| [OpenCV](https://github.com/opencv/opencv) | Görüntü işleme, yüz ve plaka bulanıklaştırma | Apache-2.0 |
+| [OpenCV](https://github.com/opencv/opencv) | Görüntü işleme; eğitim verisinde yüz ve plaka taraması | Apache-2.0 |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) (TI sürümü) | Kartta çıkarım | MIT |
 | [edgeai-tidl-tools](https://github.com/TexasInstruments/edgeai-tidl-tools) ve TIDL araçları | INT8 derleme | TI lisans koşulları |
 | [ONNX](https://github.com/onnx/onnx), [Requests](https://github.com/psf/requests) | Model dışa aktarma, veri indirme | Apache-2.0 |

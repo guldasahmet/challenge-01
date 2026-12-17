@@ -2,10 +2,10 @@
 
 | Dosya | İçerik |
 |---|---|
-| `kart_test_seti.json` | Resmî değerlendirme komutunun kart çıktısı, INT8, yayımlanan 130 kare |
-| `kart_bulaniksiz.json` | Aynı karelerin bulanıksız asıllarında kart sonucu, INT8. Kareler gizlilik nedeniyle yayımlanmaz |
+| `kart_test_seti.json` | Resmî değerlendirme komutunun kart çıktısı, INT8, 85 test karesi |
 | `kart_hiz.json` | `src/olc.py --saniye 40 --esik 0.4`, tek test karesiyle C7x ve CPU süreleri |
-| `ablasyon_fp32.json` | Dizüstünde dört sistemin AP50 değerleri ve %95 aralıkları |
-| `isik_fp32.json` | Işık yapay olarak azaltıldığında AP50. Anahtar, kalan ışık oranıdır |
+| `fp32.json` | Dizüstünde FP32 sonuçlar. `val` 400 doğrulama karesi, `test` 85 test karesi. AP50 ve %95 aralıkları (1.000 bootstrap), aydınlatmalı ve aydınlatmasız fark, ışığın 1/4 ve 1/16'ya indirildiği ölçümler, eşik başına kesinlik ve duyarlılık, hedef boyuna göre duyarlılık, eğitilmemiş hazır TI modelinin sonuçları |
 
-Canlı kamera hızı 40 saniyelik koşularda, boru hattı aşamalarının çağrı aralığından ölçüldü: izleyici yokken 29,9 FPS, bir izleyici varken 29,4 FPS.
+`fp32.json` içinde `ana` yalnız algılayıcı eğitiminin, `ortak` teslim edilen ortak eğitimin ağırlıklarıdır. `ham` aydınlatmasız, `iyi` aydınlatılmış girdidir. Boy aralıkları 640 piksellik karede piksel cinsindendir. Her değer `[oran, hedef sayısı]` biçimindedir.
+
+Canlı kamera hızı 40 saniyelik koşuda `src/demo_live.py` çıktısındaki saniyelik kare sayılarından ölçüldü: ortalama 22,0 FPS, kameradan gösterime ortalama gecikme 98 ms. Yayın izlenmiyordu.

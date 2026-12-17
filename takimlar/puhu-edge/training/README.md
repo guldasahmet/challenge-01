@@ -15,11 +15,54 @@ Yalnız CC BY 2.0 adresi, dolu yazar ve kaynak sayfası bulunan satırlar kabul 
 | Üstveri | `2018_04/train/train-images-boxable-with-rotation.csv` ile `2018_04/{validation,test}/` içinde ilgili bölümün `-images-with-rotation.csv` dosyası. |
 | [CVDF](https://github.com/cvdfoundation/open-images-dataset) | `s3://open-images-dataset` içindeki `{train,validation,test}/<kimlik>.jpg` dosyaları imzasız HTTPS ile alınır. |
 | [YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) | [Resmî COCO ağırlıkları](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.pth), [Apache-2.0 proje lisansı](https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE). Ayrı bir ağırlık lisansı saptanmadı. |
+| [TI YOLOX-S-Lite](https://github.com/TexasInstruments/edgeai-modelzoo) | `ti_modeli.py` ağırlığı TI sunucusundan indirir ve SHA256 ile doğrular. [BSD-3-Clause türü TI lisansı](https://github.com/TexasInstruments/edgeai-modelzoo/blob/main/LICENSE.md). Teslim edilen algılayıcının başlangıcıdır. |
+| [YOLOX-x](https://github.com/Megvii-BaseDetection/YOLOX) | `ogretmen.py` için resmî COCO ağırlığı, Apache-2.0. Yalnız eğitimde eksik etiket tamamlar, karta gitmez. |
 | [Faster R-CNN ResNet50 FPN v2](https://docs.pytorch.org/vision/stable/models/faster_rcnn.html) | Torchvision COCO ağırlığı, BSD-3-Clause proje lisansı. Yalnız eksik etiketli bölgeleri bulmak için kullanılır, karta gitmez. |
 | [Önden yüz sınıflandırıcısı](https://github.com/opencv/opencv/blob/4.10.0/data/haarcascades/haarcascade_frontalface_default.xml) | XML başlığındaki Intel Open Source Computer Vision Library lisansı, üç maddeli BSD türü. |
 | [Rus plaka sınıflandırıcısı](https://github.com/opencv/opencv/blob/4.10.0/data/haarcascades/haarcascade_russian_plate_number.xml) | XML içinde ayrı bildirim yok. [OpenCV 4.10.0 depo lisansı Apache-2.0](https://github.com/opencv/opencv/blob/4.10.0/LICENSE) esas alındı. İki XML de kurulu OpenCV paketinden okunur. |
 
-## Çalıştırma
+## Teslim edilen model
+
+Teslim edilen ağlar aşağıdaki akışla üretildi. Alttaki "Önceki akış" bölümü ilk YOLOX-Tiny modelini anlatır. Hazır veri dizini, kazanç ağının başlangıcı (`c.pt`) ve veri seçimi kuralları oradan gelir.
+
+1. **Hazır modeli ölç.** `hazir_olc.py`, TI'nin COCO ile eğitilmiş YOLOX-S-Lite modelini doğrulama karelerinde eğitmeden dener.
+2. **Veriyi büyüt.** `veri_genislet.py` resmî eğitim bölümünden yeni gece kareleri ve doğrulanmış gündüz kareleri ekler.
+3. **Sızıntıyı önle.** `test_ayir.py havuz` test adaylarını ayırır, doğrulama ve testle ortak kimlik, fotoğrafçı veya yakın kopya içeren kareleri eğitimden çıkarır. Sonuç 34.877 karedir (29.526 karanlık, 33.162 insanlı, 6.767 araçlı).
+4. **Eksik etiketleri tamamla.** `ogretmen.py`, YOLOX-x ile yalnız eğitim karelerinde eksik kutuları ekler, emin olunmayan bölgeleri kayıp hesabından çıkarır. Bu ağ karta gitmez.
+5. **Algılayıcıyı eğit.** `ince_ayar.py` TI ağırlıklarından başlar.
+6. **İki ağı birlikte eğit.** `ortak_ince.py` aydınlatma ve algılamayı birlikte ayarlar, karelerin bir bölümünde ışığı yapay olarak azaltır.
+7. **Dışa aktar.** `disa_aktar.py --ortak` iki ONNX dosyasını yazar. Derleme [`tidl/`](tidl/README.md) altındadır.
+
+```bash
+python hazir_olc.py val
+python veri_genislet.py sonuc kaynak 23000
+python test_ayir.py havuz sonuc/manifest.json kaynak havuz temiz
+PYTHONPATH=YOLOX python ogretmen.py temiz yolox_x.pth
+python ince_ayar.py temiz --val val --donem 34 --ornek 24000 --dakika 150 \
+  --lr 0.0003 0.0015 0.005 --isinma 300 --mozaik .4 --son .3 --yalanci .6 --l1
+python ortak_ince.py temiz --val val --algilayici en_iyi.pt --kazanc c.pt --donem 30 --ornek 12000 \
+  --dakika 90 --lr 0.0001 0.0005 0.0015 --mozaik .3 --son .3 --yalanci .6 --l1
+python disa_aktar.py cikti --ortak en_iyi_ortak.pt
+```
+
+Son iki eğitim tek L4 GPU'da toplam yaklaşık 4 saat sürdü. Bizim koşumuzda etiket tamamlama sızıntı düzeltmesinden önce yapıldı, çıkarılan karelerin kayıtları sonradan silindi. Yukarıdaki sıra aynı işi tek seferde yapar.
+
+| 400 doğrulama karesi, FP32, mAP@0.5 | Insan | Arac | Ortalama |
+|---|---|---|---|
+| Önceki YOLOX-Tiny, aydınlatılmış | 0,381 | 0,494 | 0,438 |
+| TI YOLOX-S-Lite, eğitilmeden | 0,691 | 0,721 | 0,706 |
+| İnce ayarlı, ham görüntü | 0,708 | 0,779 | 0,743 |
+| **Ortak eğitimli, aydınlatılmış (teslim edilen)** | 0,700 | 0,784 | 0,742 |
+
+Ortak eğitimde dönem, üç ışık düzeyindeki aydınlatılmış mAP@0.5 ortalamasıyla seçildi (30 dönemin 24.'sü). Test karelerine bakılmadı.
+
+| Kalan ışık | Ham görüntü | Aydınlatılmış |
+|---|---|---|
+| Tamamı | 0,741 | 0,742 |
+| 1/4 | 0,711 | 0,715 |
+| 1/16 | 0,634 | 0,641 |
+
+## Önceki akış (YOLOX-Tiny)
 
 Dosyaları Colab'da aynı dizine koyun. Terminalde bu dizinden çalıştırın. Eğitim için CUDA gerekir. Python ortamını proje dışında tutun.
 
@@ -74,8 +117,6 @@ Gerçek test yalnız onaydan sonra `test-seti/{goruntuler/,etiketler/,siniflar.t
 
 ### Testi yeniden ayırma
 
-Eğitim ile doğrulama ve test arasında fotoğrafçı sızıntısı bulundu ve giderildi.
-
 ```bash
 python test_ayir.py havuz sonuc/manifest.json kaynak havuz temiz
 python test_ayir.py yaz havuz secim.txt takim
@@ -107,7 +148,7 @@ python test_ayir.py yaz havuz secim.txt takim
 - Çözümleme her adımda merkez için hücre indisi artı ham kaymayı adımla çarpar. Boyut için üstel dönüşüm adımla çarpılır. Skor iki sigmoidin çarpımıdır. Skor eşiği 0,001, sınıf başına NMS IoU eşiği 0,55 ve üst sınır 100 tahmindir. Bu eşik eğitim bittikten sonra doğrulama kümesinde 0,40–0,70 arasından seçildi. Teslim edilen ağırlıklarda dönem seçimi de 0,55 ile yapıldı. IoU ≥ 0,5 eşleşmelerinden 101 noktalı AP hesaplanır. %95 aralıklar aynı görüntü örnekleriyle 1.000 bootstrap tekrarının yüzdelikleridir. Sınıfı eksik tekrarlarda ilgili AP ve ortalama tanımsızdır. Geçerli sayılar ayrıca yazılır.
 - `gain_net.onnx` için lowres [1,3,160,160] → gain [1,3,640,640], `detector.onnx` için image [1,3,640,640] → p8/p16/p32 [1,7,80/40/20,80/40/20]. Girişler float32 RGB 0–1, ham kanallar tx,ty,tw,th,obj,cls0,cls1 sırasındadır. Opset 11 kullanılır. BN katlanır. `onnx.json` işlem listesini, evrişim GMAC toplamını, IR sürümünü ve CPU sayısal farklarını içerir. Kart derlemesi ve TIDL hızlandırma oranı ayrıca ölçülmelidir.
 
-## Koşular, bulunan iki hata ve düzeltmeleri
+## Bulunan dört hata ve düzeltmeleri
 
 ### 1. Kayıp maskesi çok genişti
 
@@ -131,6 +172,14 @@ Düzeltme üç parçadır:
 |---|---|---|---|
 | Üçüncü koşu, a aşaması 1. dönem | 0,200 | 0,448 | 0,324 |
 | Üçüncü koşu, a aşamasının en iyisi | 0,371 | 0,495 | 0,433 |
-| Üçüncü koşu, c aşaması (teslim edilen) | 0,381 | 0,494 | 0,438 |
+| Üçüncü koşu, c aşaması (o sürümün modeli) | 0,381 | 0,494 | 0,438 |
 
-Asıl karelerdeki insan başarımı bulanık karelerdekinden hâlâ düşüktür. Yayımlanan test setindeki insan sonucu bu nedenle olduğundan iyi görünür. İkisi de ana [README](../README.md) içinde yan yana verilmiştir.
+Bu sürümün test kareleri bulanıktı ve insan sonucunu olduğundan iyi gösteriyordu. Güncel test setinde bulanıklaştırılmış kare yoktur.
+
+### 3. Hazır modeli önce ölçmemiştik
+
+Kendi modelimizi üç kez eğittikten sonra TI'nin hazır YOLOX-S-Lite modelini aynı doğrulama karelerinde denedik. Hiç eğitilmeden bizim 0,438 değerimizi belirgin biçimde geçti. Bu yüzden eski ağ bırakıldı ve eğitim bu modelden yeniden başlatıldı. `hazir_olc.py` artık akışın ilk adımıdır.
+
+### 4. Eğitim ile test aynı fotoğrafçıları paylaşıyordu
+
+Veri büyütülürken eklenen kareler test ve doğrulama fotoğrafçılarına göre elenmemişti. Aynı kişinin benzer kareleri iki tarafa da düşmüş, sonuçlar olduğundan iyi çıkmıştı. O koşunun sayıları geçersizdir ve yayımlanmadı. 34.877 karelik temiz listeyle eğitim baştan yapıldı. `veri_genislet.py` artık ortak fotoğrafçıları kendisi eler, testleri `test_ayirma.py` içindedir.

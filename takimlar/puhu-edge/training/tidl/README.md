@@ -35,10 +35,11 @@ saklanınca doğruluk düşer. Algılayıcı bu yüzden son dokuz evrişimi ve �
 H=$(for i in 0 1 2; do for b in reg obj cls; do
   echo -n "/head/${b}_preds.$i/Conv_output_0,"; done; done)p8,p16,p32
 docker run ... derle.py --model detector.onnx --cikti sonuc/detector \
-  --kalibrasyon kal/detector --ek "output_feature_16bit_names_list=$H"
+  --kalibrasyon kal/detector --ek "output_feature_16bit_names_list=$H" \
+  --ek "quantization_scale_type=4"
 ```
 
-Ara modelle 400 doğrulama karesinde kartta ölçülen mAP@0.5 (FP32 0,508):
+İlk YOLOX-Tiny modelinin ara ağırlıklarıyla 400 doğrulama karesinde kartta ölçülen mAP@0.5 (FP32 0,508):
 
 | Derleme | mAP@0.5 | Algılayıcı süresi |
 |---|---|---|
@@ -46,7 +47,13 @@ Ara modelle 400 doğrulama karesinde kartta ölçülen mAP@0.5 (FP32 0,508):
 | Son katmanlar 16 bit | **0,499** | 24,4 ms |
 | Son katmanlar 16 bit, kanal başına ağırlık ölçeği | 0,497 | 24,4 ms |
 
-Algılayıcının derlenmesi dizüstü bilgisayarda yaklaşık 35 dakika sürer.
+Teslim edilen YOLOX-S-Lite algılayıcıda ağırlıklar kanal başına ölçeklenir:
+`--ek "quantization_scale_type=4"`. Bir ara modelde 400 doğrulama karesinde
+FP32 0,450, varsayılan INT8 0,408, kanal başına ölçekli INT8 0,444 ölçüldü.
+Teslim edilen modelde test setinde FP32 0,806, kartta INT8 0,796'dır. Algılayıcı
+189/189 düğümle C7x'te çalışır, kartta 38,9 ms sürer. `gain_net` varsayılan
+ayarlarla derlenir. Bu algılayıcının 64 kalibrasyon karesiyle derlenmesi
+dizüstü bilgisayarda 60–80 dakika sürer.
 
 Örnek model opset 13 kullanır. Rastgele sayı üreteci tohumu 722'dir.
 Sekiz sentetik kalibrasyon örneği ve ayrı bir sınama girdisi yalnızca
