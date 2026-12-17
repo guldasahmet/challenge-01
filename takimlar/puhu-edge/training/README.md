@@ -72,6 +72,19 @@ CSV'ler yaklaşık 13 GB aktarım gerektirir. Satırlar akış halinde okunur, y
 
 Gerçek test yalnız onaydan sonra `test-seti/{goruntuler/,etiketler/,siniflar.txt,ATIF.csv}` olarak hazırlanır. Toplam boyut 40.000.000 bayttan küçük olmalıdır. Dışlananlar ve yedekler eğitim veya ölçüme katılmaz. Test ölçümü başladığında `test.basladi` oluşur. Bitmiş rapor yeniden kullanılır. Test ortasında kesinti olursa kilit kendiliğinden açılmaz. Teste bakarak model seçmeyin.
 
+### Testi yeniden ayırma
+
+Eğitim ile doğrulama ve test arasında fotoğrafçı sızıntısı bulundu ve giderildi.
+
+```bash
+python test_ayir.py havuz sonuc/manifest.json kaynak havuz temiz
+python test_ayir.py yaz havuz secim.txt takim
+```
+
+`havuz` bulanıksız adayları tarar. Doğrulama yazarlarını eler. Tüm uygun resmî kareleri ve yazarı eğitimde en çok dört kareyle yer alan en fazla 450 kutulu eğitim karesini ayırır. Doğrulama ve ayrılanlarla ortak kimlik, yazar veya yakın kopya içeren eğitim kayıtlarını çıkarır. Yeni liste `temiz/manifest.json` olur. Girdi değişmez. Test bölümü yoksa genişletmede `--ayrilan havuz/ayrilan.json` verin.
+
+`havuz/ayrilan.json` içinden elle denetlediğiniz kimlikleri `secim.txt` içine satır başına bir tane yazın. `yaz` kareleri ve etiketleri `takim/test-seti` altına, atıfları `takim/docs/atif.csv` dosyasına aktarır. Yüz veya plaka kutulu karelerde yalnız incelemeden sonra `--gizli-incelendi` verin.
+
 ## Veri seçimi
 
 - Sınıf kimlikleri V7 sözlüklerinden okunur. **0 Insan** için Person, Man, Woman kullanılır. **1 Arac** için Car, Taxi, Limousine, Van, Truck, Bus, Motorcycle, Bicycle, Ambulance kullanılır. Üst ve alt sınıf kutularında IoU ≥ 0,80 ise alt sınıf korunur. Aynı çıkış sınıfındaki birebir aynı kutular tekilleştirilir.

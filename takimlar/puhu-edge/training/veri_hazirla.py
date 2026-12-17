@@ -176,25 +176,33 @@ def isle(r, veri, yalniz_gece):
 
 
 class Kopyalar:
-    def __init__(self):
+    def __init__(self, korunan=()):
         self.ozetler = set()
         self.indis = defaultdict(list)
+        # Yakınlık geçişli değil. Korunan karelerin tümünü dizine al.
+        for r in korunan:
+            self.kaydet(r)
+
+    def parcalar(self, r):
+        # En fazla altı bit fark varsa yedi parçanın en az biri aynıdır.
+        for k in ("iz", "son_iz"):
+            for i in range(7):
+                yield (k, i, (r[k] >> (9*i)) & 511), r[k]
+
+    def var(self, r):
+        return (any(r[k] in self.ozetler for k in ("kaynak_sha256", "sha256")) or
+                any((iz ^ eski).bit_count() <= 6 for anahtar, iz in self.parcalar(r)
+                    for eski in self.indis.get(anahtar, ())))
+
+    def kaydet(self, r):
+        for anahtar, iz in self.parcalar(r):
+            self.indis[anahtar].append(iz)
+        self.ozetler.update([r["kaynak_sha256"], r["sha256"]])
 
     def ekle(self, r):
-        if any(r[k] in self.ozetler for k in ("kaynak_sha256", "sha256")):
+        if self.var(r):
             return False
-        # En fazla altı bit fark varsa yedi parçanın en az biri aynıdır.
-        parcalar = []
-        for k in ("iz", "son_iz"):
-            iz = r[k]
-            for i in range(7):
-                aday = self.indis[k, i, (iz >> (9*i)) & 511]
-                if any((iz ^ eski).bit_count() <= 6 for eski in aday):
-                    return False
-                parcalar.append((aday, iz))
-        for aday, iz in parcalar:
-            aday.append(iz)
-        self.ozetler.update([r["kaynak_sha256"], r["sha256"]])
+        self.kaydet(r)
         return True
 
 
