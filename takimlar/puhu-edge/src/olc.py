@@ -14,7 +14,7 @@ def olc(a, cpu, kanal, sinir):
     try:
         kare = oku(a.goruntu or goruntuler(a.model.parent / "test-seti/goruntuler")[0])
         uygulama = Uygulama(a.model, cpu)
-        for _ in range(3):
+        for _ in range(1 if cpu else 3):
             uygulama.calistir(kare, a.esik)
         yarim = min(a.saniye, sinir - monotonic() - 1) / 2
         son = monotonic() + yarim
@@ -29,6 +29,10 @@ def olc(a, cpu, kanal, sinir):
         sonuc["esik"] = a.esik
         sonuc["nms_oncesi_aday"] = uygulama.aday_sayisi
         sonuc["fps_ardisik"] = 1000 / float(np.sum(sureler, axis=1).mean())
+
+        if cpu:  # Kare başına yaklaşık 5 sn, boru hattı süre sınırına sığmaz
+            kanal.send(sonuc)
+            return
 
         def kaynak():
             while monotonic() < bas + yarim:

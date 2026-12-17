@@ -297,8 +297,7 @@ class Akis(unittest.TestCase):
                        check=True, timeout=10)
         rapor = json.loads(yol.read_text())["cpu"]
         self.assertGreater(rapor["kare"], 0)
-        self.assertGreater(rapor["kare_boru_hatti"], 0)
-        self.assertGreater(rapor["fps_boru_hatti"], 0)
+        self.assertNotIn("kare_boru_hatti", rapor)  # CPU'da yalnız aşama süreleri ölçülür
         self.assertEqual(rapor["nms_oncesi_aday"], 2)
         for ad in ASAMALAR:
             self.assertEqual(set(rapor[ad]), {"ort_ms", "p95_ms"})
