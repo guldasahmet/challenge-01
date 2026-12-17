@@ -12,7 +12,7 @@ import onnxruntime as ort
 from paketle import dogrula
 
 ESIK = 0.001
-NMS_IOU = 0.65
+NMS_IOU = 0.55  # Doğrulama kümesinde 0,40-0,70 arasından seçildi
 ADAY_SINIRI = 1000  # Izgara başına, NMS öncesi
 KOK = Path(__file__).resolve().parents[1]
 SINIFLAR = ("Insan", "Arac")
@@ -249,6 +249,7 @@ class Tampon:
     def __init__(self):
         self.bgr = np.empty((640, 640, 3), np.uint8)
         self.ham = np.empty((1, 3, 640, 640), np.float32)
+        self.kucuk = np.empty((1, 3, 160, 160), np.float32)
 
 
 class Uygulama:
@@ -262,35 +263,32 @@ class Uygulama:
         self.tespit = oturum(dizin, "detector", cpu, {"image": [1, 3, 640, 640]},
                              self.basliklar, kok)
         self.etiket = "CPU" if cpu else "TIDL oturumu"
-        self.havuz = ThreadPoolExecutor(3)
+        self.havuz = ThreadPoolExecutor(4)
         self.tampon = Tampon()
         self.ham = self.tampon.ham
         self.rgb = self.tampon.bgr[:, :, ::-1]
         self.kanallar = np.empty((3, 640, 640), np.uint8)
-        self.kucuk = np.empty((1, 3, 160, 160), np.float32)
 
-    def hazirla(self, kare, tampon, t):
+    def hazirla(self, kare, tampon):
         x, y = boyut = _boyut(kare)
         bgr = tampon.bgr
-        # Büyük kareyi dört çekirdekte küçült, sonraki adımlar kendi havuzunu kullanır.
-        cv2.setNumThreads(4)
         cv2.resize(kare, boyut, dst=bgr[:y, :x])
-        cv2.setNumThreads(1)
         bgr[y:] = bgr[:, x:] = 114
         kanallar = cv2.split(bgr[:y, :x], list(self.kanallar[:, :y, :x]))
-        list(self.havuz.map(_hazirla, kanallar[::-1], tampon.ham[0], self.kucuk[0]))
-        t.append(perf_counter())
-        g, = self.kazanc.run(["gain"], {"lowres": self.kucuk})
-        t.append(perf_counter())
-        return boyut, g
+        list(self.havuz.map(_hazirla, kanallar[::-1], tampon.ham[0], tampon.kucuk[0]))
+        return boyut
 
-    def tespit_et(self, tampon, boyut, g, t, denetle=False):
+    def iyilestir(self, tampon, boyut, denetle=False):
+        """Kareyi yerinde aydınlat, kazanç ağının bittiği anı döndür."""
+        g, = self.kazanc.run(["gain"], {"lowres": tampon.kucuk})
+        an = perf_counter()
         if denetle:
             cikti_dogrula("gain", g, tampon.ham.shape)
-        iyi = kazanc_uygula(tampon.ham, g, boyut, self.havuz)
-        t.append(perf_counter())
-        p = self.tespit.run(list(self.basliklar), {"image": iyi})
-        t.append(perf_counter())
+        kazanc_uygula(tampon.ham, g, boyut, self.havuz)
+        return an
+
+    def tespit_et(self, tampon, denetle=False):
+        p = self.tespit.run(list(self.basliklar), {"image": tampon.ham})
         if denetle:
             for (ad, sekil), veri in zip(self.basliklar.items(), p, strict=True):
                 cikti_dogrula(ad, veri, sekil)
@@ -304,8 +302,12 @@ class Uygulama:
     def calistir(self, kare, esik=ESIK, denetle=False):
         """İyileştirilmiş görüntü bir sonraki çağrıya kadar geçerlidir."""
         t = [perf_counter()]
-        boyut, g = self.hazirla(kare, self.tampon, t)
-        p = self.tespit_et(self.tampon, boyut, g, t, denetle)
+        boyut = self.hazirla(kare, self.tampon)
+        t.append(perf_counter())
+        t.append(self.iyilestir(self.tampon, boyut, denetle))
+        t.append(perf_counter())
+        p = self.tespit_et(self.tampon, denetle)
+        t.append(perf_counter())
         kutular = self.coz(p, boyut, esik)
         t.append(perf_counter())
         return kutular, self.ham, boyut, np.diff(t) * 1000

@@ -18,10 +18,10 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
 
     canli = dur is not None
     dur = dur or Event()
-    ilk, son = Queue(1), Queue(1)
+    ilk, orta, son = Queue(1), Queue(1), Queue(1)
     bos = SimpleQueue()
-    # Üç aşamada ve iki kuyrukta en fazla birer tampon bulunur.
-    for _ in range(5):
+    # Dört aşamada ve üç kuyrukta en fazla birer tampon bulunur.
+    for _ in range(7):
         bos.put(Tampon())
 
     def koy(kuyruk, veri):
@@ -56,15 +56,20 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
             if dur.is_set():
                 break
             if kare is None:
-                koy(ilk, (None, zaman, None, None))
+                koy(ilk, (None, zaman, None))
             else:
                 tampon = bos.get()
-                boyut, g = uygulama.hazirla(kare, tampon, [])
-                koy(ilk, (tampon, zaman, boyut, g))
+                koy(ilk, (tampon, zaman, uygulama.hazirla(kare, tampon)))
+
+    def iyilestir():
+        for tampon, zaman, boyut in al(ilk):
+            if tampon is not None:
+                uygulama.iyilestir(tampon, boyut)
+            koy(orta, (tampon, zaman, boyut))
 
     def tespit():
-        for tampon, zaman, boyut, g in al(ilk):
-            p = None if tampon is None else uygulama.tespit_et(tampon, boyut, g, [])
+        for tampon, zaman, boyut in al(orta):
+            p = None if tampon is None else uygulama.tespit_et(tampon)
             koy(son, (tampon, zaman, boyut, p))
 
     def calistir(gorev, cikis):
@@ -75,10 +80,10 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
         else:
             koy(cikis, None)
 
-    a = Thread(target=calistir, args=(hazirla, ilk))
-    b = Thread(target=calistir, args=(tespit, son))
-    a.start()
-    b.start()
+    isciler = [Thread(target=calistir, args=a)
+               for a in ((hazirla, ilk), (iyilestir, orta), (tespit, son))]
+    for isci in isciler:
+        isci.start()
     try:
         for tampon, zaman, boyut, p in al(son):
             kutu = None if tampon is None else uygulama.coz(p, boyut, esik)
@@ -87,5 +92,5 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
                 bos.put(tampon)
     finally:
         dur.set()
-        a.join()
-        b.join()
+        for isci in isciler:
+            isci.join()

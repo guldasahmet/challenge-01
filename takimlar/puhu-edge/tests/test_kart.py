@@ -45,7 +45,7 @@ class Hesap(unittest.TestCase):
     def test_nms(self):
         a = np.array([[0, 0, 4, 4, .6, 1], [0, 0, 4, 4, .7, 0],
                       [1, 0, 5, 4, .9, 0], [6, 6, 8, 8, .5, 0]])
-        np.testing.assert_equal(nms(a), a[[2, 1, 3, 0]])
+        np.testing.assert_equal(nms(a, .65), a[[2, 1, 3, 0]])
         np.testing.assert_equal(nms(a, .45), a[[2, 3, 0]])
 
     def test_eski_nms_ile_ayni(self):
@@ -208,7 +208,7 @@ class Akis(unittest.TestCase):
         sonuc = json.loads((self.d / "sonuc.json").read_text())
         self.assertEqual(sonuc["metrik_degeri"], 1)
         self.assertEqual(sonuc["ornek_sayisi"], 1)
-        self.assertNotIn("fps_boru_hatti", sonuc["ek_metrikler"])
+        self.assertGreater(sonuc["ek_metrikler"]["fps_boru_hatti"], 0)
         for ad in ("Insan", "Arac"):
             self.assertEqual(sonuc["ek_metrikler"]["GT_" + ad], 1)
         self.assertAlmostEqual(sonuc["fps"] * sonuc["gecikme_ort_ms"], 1000)
@@ -232,7 +232,7 @@ class Akis(unittest.TestCase):
             _, iyi, gelen, _ = uygulama.calistir(kare)
             self.assertEqual(boyut, gelen)
             np.testing.assert_array_equal(uygulama.rgb, rgb)
-            np.testing.assert_allclose(uygulama.kucuk, kucuk, atol=1e-6, rtol=0)
+            np.testing.assert_allclose(uygulama.tampon.kucuk, kucuk, atol=1e-6, rtol=0)
             beklenen = kazanc_uygula(ham, 2, boyut)
             np.testing.assert_allclose(iyi, beklenen, atol=1e-6, rtol=0)
 

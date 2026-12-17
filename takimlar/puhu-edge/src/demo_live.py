@@ -99,6 +99,18 @@ def sunucu(adres, yayin, dur):
     return http
 
 
+def sikistir(panolar, yayin, dur):
+    """JPEG sıkıştırma çıkarımı bekletmesin diye yalnız en son panoyu işler."""
+    no = 0
+    while not dur.is_set():
+        yeni, pano = panolar.al(no)
+        if yeni != no:
+            no = yeni
+            ok, veri = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if ok:
+                yayin.koy(veri.tobytes())
+
+
 def dosyadan(yol, dur, tekrarla):
     resimler = goruntuler(yol) if yol.is_dir() else None
     if not resimler and not yol.is_file():
@@ -191,6 +203,9 @@ def main():
         signal.signal(s, durdur)
     pencere = not a.web and bool(os.getenv("DISPLAY"))
     http = sunucu(a.web, yayin, dur) if a.web else None
+    panolar = SonKare()
+    if http:
+        threading.Thread(target=sikistir, args=(panolar, yayin, dur), daemon=True).start()
     isci = threading.Thread(target=yakala, daemon=True)
     isci.start()
     zamanlar = deque()
@@ -245,14 +260,11 @@ def main():
                     bilgi += f" | onceki gecikme {gecikme:.1f} ms"
                 pano = goster(tampon.bgr, tampon.ham, boyut, kutular, bilgi)
             if http:
-                ok, veri = cv2.imencode(".jpg", pano, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                if not ok:
-                    continue
-                yayin.koy(veri.tobytes())
+                panolar.koy(pano)
             else:
                 cv2.imshow("GeceGor-SAR", pano)
             if kutular is not None:
-                # Alımdan gösterime veya JPEG yayınına kadar, kuyruklar dahil.
+                # Alımdan gösterime kadar, kuyruklar dahil. Yayında JPEG sıkıştırma hariç.
                 zamanlar.append(monotonic())
                 gecikme = (zamanlar[-1] - zaman) * 1000
         if hatalar:

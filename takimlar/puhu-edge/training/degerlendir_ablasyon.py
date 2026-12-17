@@ -32,7 +32,7 @@ def bastir(tahmin, hw, esik=.001):
         skor = tahmin[:, 4+c]
         i = np.flatnonzero((skor > esik) & (xywh[:, 2:] > 0).all(1))
         if len(i):
-            secim = cv2.dnn.NMSBoxes(xywh[i].tolist(), skor[i].tolist(), esik, .65)
+            secim = cv2.dnn.NMSBoxes(xywh[i].tolist(), skor[i].tolist(), esik, .55)
             for j in i[np.asarray(secim, dtype=int).ravel()[:100]]:
                 sonuc.append((c, skor[j], *kutu[j]))
     return np.asarray(sonuc).reshape(-1, 6)
