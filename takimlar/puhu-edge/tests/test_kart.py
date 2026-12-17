@@ -4,6 +4,7 @@ Test için ayrıca onnx==1.14.1 gerekir. Tüm örnekler geçici dizinde üretili
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import socket
 import threading
@@ -27,6 +28,7 @@ import kamera
 import demo_live
 from boru import akis
 from paketle import paketle, dogrula
+import ortak
 from ortak import iou, kucult, ASAMALAR
 from degerlendir import ap50, degerlendir
 from ortak import ADIMLAR, Uygulama, decode, kazanc_uygula, letterbox, nms, tensor
@@ -182,6 +184,36 @@ def modeller(dizin):
             for s in ADIMLAR], {"w": w, "b": [0, 0, 0, 0, -30, 10, 10]})
 
 
+class TidlHazir(unittest.TestCase):
+    """Uzak çekirdek kanalları kurulmadıysa TIDL'e girmeden açık hatayla durulur."""
+
+    def sahte(self, kanal, calisan, uptime):
+        kok = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(kok))
+        (kok / "rpmsg").mkdir()
+        for i in range(kanal):
+            (kok / "rpmsg" / f"virtio{i}.ti.ipc4.ping-pong.-1.14").mkdir()
+            (kok / "rpmsg" / f"virtio{i}.rpmsg_ctrl.0.0").mkdir()
+        for i, durum in enumerate(["running"] * calisan + ["offline"]):
+            (kok / "rproc" / f"remoteproc{i}").mkdir(parents=True)
+            (kok / "rproc" / f"remoteproc{i}" / "state").write_text(durum + "\n")
+        (kok / "uptime").write_text(f"{uptime} 1.0\n")
+        return patch.multiple("ortak", RPMSG=kok / "rpmsg", RPROC=kok / "rproc",
+                              UPTIME=kok / "uptime")
+
+    def test_hazir(self):
+        with self.sahte(3, 3, 500):
+            ortak.tidl_hazir()
+
+    def test_kanal_yok(self):
+        with self.sahte(0, 3, 500), self.assertRaisesRegex(RuntimeError, r"\(0/3\).*yeniden başlat"):
+            ortak.tidl_hazir()
+
+    def test_sysfs_yok(self):
+        with patch.multiple("ortak", RPMSG=Path("/yok/rpmsg"), RPROC=Path("/yok/rproc")):
+            ortak.tidl_hazir()
+
+
 class Akis(unittest.TestCase):
     def setUp(self):
         gecici = tempfile.TemporaryDirectory()
@@ -221,6 +253,47 @@ class Akis(unittest.TestCase):
         self.assertGreater(sonuc["ek_metrikler"]["fps_boru_hatti"], 0)
         self.assertAlmostEqual(sonuc["fps"] * sonuc["gecikme_ort_ms"], 1000)
 
+    def test_boru_sonucu(self):
+        uygulama = Uygulama(self.d, True)
+        kutu, iyi, boyut, _ = uygulama.calistir(self.kare, .3)
+        with uygulama.boru_olcumu():
+            (tampon, _, gelen, sonuc), = akis(uygulama, [(self.kare, 0)], .3)
+        self.assertEqual(boyut, gelen)
+        np.testing.assert_array_equal(tampon.ham, iyi)
+        np.testing.assert_array_equal(sonuc, kutu)
+
+    def test_baslik_sigiyor(self):
+        bilgi = "TIDL oturumu | 30 FPS (son 1 sn) | onceki gecikme 123.4 ms"
+        iyi = np.zeros((1, 3, 320, 640), np.float32)
+        for w in (320, 640):
+            pano = demo_live.goster(self.kare, iyi, (w, 320), [], bilgi)
+            self.assertTrue(pano[:40, w:].any())
+            self.assertFalse(pano[:40, -4:].any())
+
+    def test_boru_hatasinda_ayar(self):
+        uygulama = Uygulama(self.d, True)
+        self.assertEqual(cv2.getNumThreads(), 4)
+        with self.assertRaisesRegex(ValueError, "okuma"):
+            with uygulama.boru_olcumu():
+                self.assertEqual(cv2.getNumThreads(), 1)
+                with patch.object(uygulama, "hazirla", side_effect=ValueError("okuma")):
+                    list(akis(uygulama, [(self.kare, 0)], .3))
+        self.assertEqual(cv2.getNumThreads(), 4)
+        uygulama.calistir(self.kare)
+
+    def test_canli_opencv_ayari(self):
+        baslat = threading.Thread.start
+        for ek, sayi in [([], 1), (["--ardisik"], 4)]:
+            komut = ["demo_live", "--cpu", "--model", str(self.d), "--web", "localhost:0", *ek]
+            ayarlar = []
+            with patch.object(sys, "argv", komut), patch("demo_live.signal"), \
+                    patch("demo_live.sunucu"), patch("demo_live.kameradan", return_value=[self.kare]), \
+                    patch.object(threading.Thread, "start", autospec=True, side_effect=baslat) as basla, \
+                    patch.object(cv2, "setNumThreads", side_effect=lambda n: ayarlar.append((n, basla.called))):
+                demo_live.main()
+            self.assertTrue(basla.called)
+            self.assertEqual(ayarlar, [(sayi, False)])
+
     def test_duzlemler(self):
         uygulama = Uygulama(self.d, True)
         rng = np.random.default_rng(7)
@@ -237,8 +310,8 @@ class Akis(unittest.TestCase):
             np.testing.assert_allclose(iyi, beklenen, atol=1e-6, rtol=0)
 
     def test_tampon_devri(self):
-        uygulama = Uygulama(self.d, True)
         for ardisik in (True, False):
+            uygulama = Uygulama(self.d, True, is_parcacigi=4 if ardisik else 1)
             kaynak = ((np.full_like(self.kare, i), i) for i in range(16))
             gelen = []
             for tampon, i, boyut, kutu in akis(uygulama, kaynak, .3, ardisik=ardisik):
@@ -250,7 +323,7 @@ class Akis(unittest.TestCase):
             self.assertEqual(gelen, list(range(16)))
 
     def test_canli_son_kare(self):
-        uygulama = Uygulama(self.d, True)
+        uygulama = Uygulama(self.d, True, is_parcacigi=1)
         bitti = threading.Event()
 
         def kaynak():
@@ -343,7 +416,7 @@ class Akis(unittest.TestCase):
     def test_oturum_cpuya_donerse(self):
         self.derleme()
         with patch("ortak.ort.get_available_providers", return_value=["TIDLExecutionProvider"]), \
-                patch("ortak.ort.InferenceSession") as oturum:
+                patch("ortak.tidl_hazir"), patch("ortak.ort.InferenceSession") as oturum:
             oturum.return_value.get_providers.return_value = ["CPUExecutionProvider"]
             with self.assertRaises(RuntimeError):
                 Uygulama(self.d, False)
@@ -374,6 +447,8 @@ def ac(yol, sess_options, providers):
     ot.get_providers = lambda: ["TIDLExecutionProvider", "CPUExecutionProvider"]
     return ot
 ort.InferenceSession = ac
+import ortak  # Kartın gerçek uzak çekirdek durumundan bağımsız kalsın.
+ortak.tidl_hazir = lambda *a, **k: None
 """)
         ortam = dict(os.environ, TAKIM_DIZINI=str(takim), PYTHONPATH=str(self.d))
         subprocess.run([KOK / "kurulum.sh"], env=ortam, timeout=10, check=True)

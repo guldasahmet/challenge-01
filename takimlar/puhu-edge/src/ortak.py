@@ -2,8 +2,9 @@
 import argparse
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 
 import cv2
 import numpy as np
@@ -215,10 +216,45 @@ def decode(ciktilar, boyut=(640, 640), esik=ESIK):
     return nms(adaylar(ciktilar, boyut, esik))
 
 
+RPMSG = Path("/sys/bus/rpmsg/devices")
+RPROC = Path("/sys/class/remoteproc")
+UPTIME = Path("/proc/uptime")
+
+
+def tidl_hazir(acilis_payi=60):
+    """C7x ve R5F haberleşme kanalları kurulmadıysa dur.
+
+    Bazı açılışlarda uzak çekirdeklerin IPC kanalları hiç kurulmaz. TIDL oturumu
+    o zaman ya hata verir ya da süresiz takılır, yeniden başlatmadan da düzelmez.
+    Her çalışan uzak çekirdek bir ti.ipc4.ping-pong kanalı açar.
+    """
+    try:
+        if not (RPMSG.is_dir() and RPROC.is_dir()):
+            return
+        while True:
+            calisan = sum((r / "state").read_text().strip() == "running"
+                          for r in RPROC.iterdir())
+            kanal = sum("ti.ipc4.ping-pong" in d.name for d in RPMSG.iterdir())
+            if calisan and kanal >= calisan:
+                return
+            # Kanallar açılıştan yaklaşık 11 sn sonra kurulur.
+            if float(UPTIME.read_text().split()[0]) > acilis_payi:
+                break
+            sleep(1)
+    except OSError:
+        return
+    raise RuntimeError(
+        f"TIDL hızlandırıcısı bu açılışta hazır değil: uzak çekirdeklerin haberleşme "
+        f"kanalları kurulmadı ({kanal}/{calisan}). Bu durum kendiliğinden düzelmez. "
+        f"Kartı yeniden başlatıp tekrar çalıştırın.")
+
+
 def oturum(dizin, ad, cpu, girdi, ciktilar, kok):
     saglayici = CPU if cpu else TIDL
     if saglayici not in ort.get_available_providers():
         raise RuntimeError(f"{saglayici} bulunamadı. CPU denemesi için --cpu verin.")
+    if not cpu:
+        tidl_hazir()
     yol = dizin / f"{ad}.onnx"
     if not yol.is_file():
         raise ValueError(f"Model dosyası bulunamadı: {yol}")
@@ -227,6 +263,9 @@ def oturum(dizin, ad, cpu, girdi, ciktilar, kok):
     ayar.intra_op_num_threads = 1
     liste = [CPU]
     if not cpu:
+        if not (kok / "ozet.json").is_file():
+            raise RuntimeError(f"Derlenmiş TIDL dosyaları bulunamadı ({kok}). "
+                               f"Önce kurulum.sh'ı çalıştırın.")
         dogrula(dizin, kok, ad)
         klasor = (kok / ad).resolve()
         liste.insert(0, (TIDL, {"artifacts_folder": str(klasor), "debug_level": "0",
@@ -253,8 +292,8 @@ class Tampon:
 
 
 class Uygulama:
-    def __init__(self, dizin, cpu, kok=None):
-        cv2.setNumThreads(1)
+    def __init__(self, dizin, cpu, kok=None, *, is_parcacigi=4):
+        cv2.setNumThreads(is_parcacigi)
         kok = kok or dizin / "artifacts"
         print(f"ONNX Runtime {ort.__file__}", flush=True)
         self.kazanc = oturum(dizin, "gain_net", cpu, {"lowres": [1, 3, 160, 160]},
@@ -268,6 +307,19 @@ class Uygulama:
         self.ham = self.tampon.ham
         self.rgb = self.tampon.bgr[:, :, ::-1]
         self.kanallar = np.empty((3, 640, 640), np.uint8)
+
+    @contextmanager
+    def boru_olcumu(self):
+        """Yalnız ardışık ölçüm bittikten sonra, canlı yayın dışında kullanılır."""
+        onceki = cv2.getNumThreads()
+        cv2.setNumThreads(1)
+        try:
+            yield
+        finally:
+            # Hata halinde havuzda hâlâ çalışan kanallar olabilir.
+            self.havuz.shutdown()
+            cv2.setNumThreads(onceki)
+            self.havuz = ThreadPoolExecutor(4)
 
     def hazirla(self, kare, tampon):
         x, y = boyut = _boyut(kare)

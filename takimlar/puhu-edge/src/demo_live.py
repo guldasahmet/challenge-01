@@ -160,8 +160,11 @@ def goster(bgr, iyi, boyut, kutular, bilgi):
         cv2.putText(sag, f"{SINIFLAR[int(c)]} {puan:.2f}", (x, max(17, y-4)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, renk, 1, cv2.LINE_AA)
     for x, yazi in [(0, "Ham"), (w, f"GeceGor | {bilgi}")]:
-        cv2.putText(pano, yazi, (x+5, 26), cv2.FONT_HERSHEY_SIMPLEX,
-                    min(0.55, w / 1150), (255, 255, 255), 1, cv2.LINE_AA)
+        genislik = cv2.getTextSize(yazi, cv2.FONT_HERSHEY_SIMPLEX, 1, 1)[0][0]
+        olcek = min(0.55, (w - 12) / genislik)
+        if olcek > 0:
+            cv2.putText(pano, yazi, (x+5, 26), cv2.FONT_HERSHEY_SIMPLEX,
+                        olcek, (255, 255, 255), 1, cv2.LINE_AA)
     return pano
 
 
@@ -183,7 +186,7 @@ def main():
         raise ValueError("--kamera için tek başına /dev/v4l/by-id/ altında bir aygıt belirtin.")
     if min(a.genislik, a.yukseklik, a.fps) <= 0 or not 0 <= a.esik <= 1:
         raise ValueError("Boyut ve kare hızı pozitif, eşik 0 ile 1 arasında olmalı.")
-    uygulama = Uygulama(a.model, a.cpu)
+    uygulama = Uygulama(a.model, a.cpu, is_parcacigi=4 if a.ardisik else 1)
     dur, bitti = threading.Event(), threading.Event()
     ham, yayin = SonKare(), SonKare()
     hatalar = []
@@ -210,7 +213,8 @@ def main():
     http = sunucu(a.web, yayin, dur) if a.web else None
     panolar = SonKare()
     if http:
-        threading.Thread(target=sikistir, args=(panolar, yayin, dur, hatalar), daemon=True).start()
+        jpeg = threading.Thread(target=sikistir, args=(panolar, yayin, dur, hatalar), daemon=True)
+        jpeg.start()
     isci = threading.Thread(target=yakala, daemon=True)
     isci.start()
     zamanlar = deque()
@@ -279,6 +283,7 @@ def main():
         akim.close()
         kontroller.geri_al()
         if http:
+            jpeg.join()
             http.shutdown()
             http.server_close()
         isci.join(timeout=1.5)

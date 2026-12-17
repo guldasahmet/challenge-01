@@ -74,12 +74,13 @@ def degerlendir(uygulama, dizin, boru_hatti=False):
         tahmin.append(kutular)
         sureler.append(sure)
     if boru_hatti:
-        bas = monotonic()
-        kaynak = ((oku(yol), 0) for yol in yollar)
-        adet = sum(1 for _ in akis(uygulama, kaynak, ESIK))
-        if adet != len(yollar):
-            raise RuntimeError("Boru hattında test seti tamamlanamadı.")
-        ek["fps_boru_hatti"] = adet / (monotonic() - bas)
+        with uygulama.boru_olcumu():
+            bas = monotonic()
+            kaynak = ((oku(yol), 0) for yol in yollar)
+            adet = sum(1 for _ in akis(uygulama, kaynak, ESIK))
+            if adet != len(yollar):
+                raise RuntimeError("Boru hattında test seti tamamlanamadı.")
+            ek["fps_boru_hatti"] = adet / (monotonic() - bas)
     ap = {f"AP50_{ad}": ap50(gercek, tahmin, c) for c, ad in enumerate(SINIFLAR)}
     ek.update(ap)
     toplam = np.sum(sureler, axis=1)

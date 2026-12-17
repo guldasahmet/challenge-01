@@ -38,11 +38,12 @@ def olc(a, cpu, kanal, sinir):
             while monotonic() < bas + yarim:
                 yield kare, 0
 
-        bas = monotonic()
-        adet = sum(1 for _ in akis(uygulama, kaynak(), a.esik))
-        if not adet:
-            raise RuntimeError("Boru hattında kare tamamlanamadı.")
-        sonuc["fps_boru_hatti"] = adet / (monotonic() - bas)
+        with uygulama.boru_olcumu():
+            bas = monotonic()
+            adet = sum(1 for _ in akis(uygulama, kaynak(), a.esik))
+            if not adet:
+                raise RuntimeError("Boru hattında kare tamamlanamadı.")
+            sonuc["fps_boru_hatti"] = adet / (monotonic() - bas)
         sonuc["kare_boru_hatti"] = adet
         kanal.send(sonuc)
     except Exception as hata:
