@@ -1,8 +1,2 @@
-# TODO: Her dosya için herkese açık HuggingFace veya Kaggle HTTPS adresini
-# ve sha256sum ile bulunan 64 haneli özeti yazıp ilgili yorum işaretini kaldırın.
-# gain_net.onnx URL SHA256
-# detector.onnx URL SHA256
-# artifacts.zip URL SHA256
-# J722S TIDL 11.0 çıktılarını model/artifacts/{gain_net,detector} altına koyun.
-# Derleme bilgisayarında python3 src/paketle.py ile ozet.json ve artifacts.zip üretin.
-# Dosyalar doğrudan model/ altında tutulursa indirme satırları gerekmez.
+# gain_net.onnx, detector.onnx ve artifacts.zip depoda model/ altındadır.
+# İndirme gerekmez. kurulum.sh arşivi model/artifacts/ altına açar.

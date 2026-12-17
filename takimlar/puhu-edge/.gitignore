@@ -3,11 +3,12 @@ model/artifacts/
 *.pt
 *.pth
 *.onnx
+!model/gain_net.onnx
+!model/detector.onnx
 *.engine
 *.trt
 *.hef
 *.tflite
-model/artifacts.zip
 .env
 .env.*
 sonuc.json
