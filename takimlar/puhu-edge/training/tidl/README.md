@@ -17,7 +17,7 @@ docker run --rm --network none --shm-size=2g --user "$(id -u):$(id -g)" \
   --model x.onnx --cikti sonuc --kalibrasyon veri --bit 8
 ```
 
-Tek, sabit boyutlu float32 giriş desteklenir. Kalibrasyon için modelin
+Tek, sabit boyutlu float32 veya uint8 giriş desteklenir. Kalibrasyon için modelin
 beklediği ön işlemleri uyguladığınız gerçek örnekleri kullanın. Betik
 ortalama çıkarmaz ve ölçekleme yapmaz. Tek bir `.npy` veya alfabetik
 sırada okunan `.npy` dosyalarının dizini kabul edilir. Örneğin giriş
@@ -32,10 +32,12 @@ saklanınca doğruluk düşer. Algılayıcı bu yüzden son dokuz evrişimi ve �
 çıktısı 16 bit olacak şekilde derlenir:
 
 ```bash
+python3 birlestir.py gain_net.onnx detector.onnx gecegor.onnx --maskesiz
+python3 kalibrasyon.py --gecegor --goruntuler egitim --cikti kal --adet 64
 H=$(for i in 0 1 2; do for b in reg obj cls; do
-  echo -n "/head/${b}_preds.$i/Conv_output_0,"; done; done)p8,p16,p32
-docker run ... derle.py --model detector.onnx --cikti sonuc/detector \
-  --kalibrasyon kal/detector --ek "output_feature_16bit_names_list=$H" \
+  echo -n "d//head/${b}_preds.$i/Conv_output_0,"; done; done)p8,p16,p32
+docker run --rm --network none --shm-size=2g --user "$(id -u):$(id -g)" -v "$PWD:/work" puhu-tidl:11.0.6 derle.py --model gecegor.onnx --cikti sonuc/gecegor \
+  --kalibrasyon kal/gecegor --ek "output_feature_16bit_names_list=$H" \
   --ek "quantization_scale_type=4"
 ```
 
@@ -50,10 +52,7 @@ docker run ... derle.py --model detector.onnx --cikti sonuc/detector \
 Teslim edilen YOLOX-S-Lite algılayıcıda ağırlıklar kanal başına ölçeklenir:
 `--ek "quantization_scale_type=4"`. Bir ara modelde 400 doğrulama karesinde
 FP32 0,450, varsayılan INT8 0,408, kanal başına ölçekli INT8 0,444 ölçüldü.
-Teslim edilen modelde test setinde FP32 0,806, kartta INT8 0,796'dır. Algılayıcı
-189/189 düğümle C7x'te çalışır, kartta 38,9 ms sürer. `gain_net` varsayılan
-ayarlarla derlenir. Bu algılayıcının 64 kalibrasyon karesiyle derlenmesi
-dizüstü bilgisayarda 60–80 dakika sürer.
+Birleşik model test setinde kartta 0,7844 mAP@0.5 verdi. Modelin 212 düğümü de C7x üzerinde çalışır. Derleme çıktısını model/artifacts/gecegor dizinine yerleştirip takım dizininde `python3 src/paketle.py` çalıştırın. Birleştirme için eğitimden dışa aktarılan iki ONNX ve kalibrasyon için egitim dizininde 64 eğitim görüntüsü gerekir. Depodaki hazır birleşik model ve arşiv ile değerlendirme için yeniden derleme gerekmez.
 
 Örnek model opset 13 kullanır. Rastgele sayı üreteci tohumu 722'dir.
 Sekiz sentetik kalibrasyon örneği ve ayrı bir sınama girdisi yalnızca

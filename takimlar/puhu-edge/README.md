@@ -1,15 +1,15 @@
 # GeceGör-SAR
 
-**Karanlık kamera görüntüsünü aydınlatan, ardından insan ve araçları bulan iki yapay zekâ ağı. İkisi de T3 Gemstone O1'in C7x hızlandırıcılarında, internetsiz ve gerçek zamanlı çalışır.**
+**GeceGör-SAR, düşük ışıkta görüntüyü aydınlatıp insan ve araçları tespit eder. GainNet ve YOLOX-S-Lite tek bir ONNX modelinde T3 Gemstone O1 üzerinde çevrimdışı çalışır.**
 
 ![Solda kameranın karanlık karesi, sağda kartın aydınlattığı kare ve bulduğu insan ile araç](docs/ornek.jpg)
 
-| Doğruluk | Canlı hız | Hızlandırıcı kazancı |
+| Doğruluk | Canlı hız | Ortalama gecikme |
 |---|---|---|
-| **0,796** mAP@0.5 | **28 FPS** | **202 kat** |
-| 85 gerçek, düşük parlaklıklı fotoğraf, kartta INT8 | USB kamera, 640×480, yayın izlenmezken | Algılayıcı: C7x 38,9 ms, CPU 7.869 ms |
+| **0,7844** mAP@0.5 | **≈30 FPS** | **45,4 ms** |
+| Kartta 85 gerçek düşük ışık fotoğrafı | 640×480 USB kamera | Kamera alımından tespit sonucuna, yayın kapalı |
 
-<sub>Solda girdi, sağda kartta INT8 ile aydınlatılmış kare ve 0,40 eşiğindeki tespitler. Kareler test setinden, yalnız etiketlere bakılarak seçildi (iki sınıfı da içeren en karanlık iki yatay kare). Üstte sürücüye iki kutu çıktı, altta araç kaçırıldı. Fotoğraflar: Fabio Hossri ve aaronisnotcool, CC BY 2.0 ([atıflar](docs/atif.csv)).</sub>
+<sub>Önceki iki modelli sürümden örnekler. Solda girdi, sağda kartta INT8 ile aydınlatılmış kare ve 0,40 eşiğindeki tespitler. Kareler test setinden, yalnız etiketlere bakılarak seçildi (iki sınıfı da içeren en karanlık iki yatay kare). Üstte sürücüye iki kutu çıktı, altta araç kaçırıldı. Fotoğraflar: Fabio Hossri ve aaronisnotcool, CC BY 2.0 ([atıflar](docs/atif.csv)).</sub>
 
 ## Problem ve kullanım senaryosu
 
@@ -18,8 +18,8 @@ Gece yapılan arama kurtarma çalışmalarında sıradan bir kameranın görünt
 GeceGör-SAR, sıradan bir USB kameranın görüntüsünü iki aşamada işler:
 
 ```
-kamera → 160×160 küçük kopya → gain_net (C7x) → 640×640 kazanç haritası
-       → 640×640 kare × kazanç haritası → detector (C7x) → kutular → NMS
+kamera → 640×640 dolgulu kare → 160×160 ortalama havuzlama → GainNet → 640×640 kazanç
+       → dolgulu kare × kazanç → kırpma → YOLOX-S-Lite → kutu çözümü ve NMS
 ```
 
 1. **`gain_net`** küçük kopyaya bakıp her piksel için bir kazanç değeri üretir. Görüntüyü baştan çizmez, yalnızca hangi bölgenin ne kadar aydınlatılacağını söyler. Bu yüzden hızlıdır. Yalnız var olan pikselleri ölçeklediği için sahneye yeni nesne çizemez.
@@ -63,16 +63,16 @@ Kamera için `kernel-module-uvcvideo` paketi gerekebilir. v2026.3 imajında haz�
 
 ## Model
 
-- **Mimari:** `gain_net` 17 düğümlü küçük evrişimli ağ, girdi 1×3×160×160, çıktı 1×3×640×640. `detector`, TI'nin karta uygun hâle getirdiği YOLOX-S-Lite modelidir (13,3 GMAC). ReLU etkinleştirmelidir, girdi 1×3×640×640, çıktılar 80, 40 ve 20 hücrelik üç ızgara. Çarpma, kutu çözümü ve NMS ağların dışındadır.
-- **Model biçimi:** ONNX (opset 11) ve bunlardan derlenmiş TIDL 11.0 INT8 dosyaları
-- **Model dosyaları:** Depoda, [`model/`](model) altında: `gain_net.onnx`, `detector.onnx` ve derlenmiş `artifacts.zip`. İndirme gerekmez.
+- **Mimari** — Tek uint8 RGB giriş [1,3,640,640]. GainNet iki ortalama havuzlama adımının ardından 160×160 çözünürlükte kazanç haritasını hesaplar. Harita büyütülür, dolgulu kare ile çarpılır ve değerler [0,1] aralığına kırpılır. YOLOX-S-Lite tespiti 640×640 üzerinde yapar. Çıkışlar üç tespit ızgarası ve gösterim için küçük kazanç haritasıdır.
+- **Model biçimi:** ONNX (opset 11) ve bundan derlenmiş TIDL 11.0 INT8 dosyaları
+- **Model dosyaları:** Depoda, [`model/`](model) altında: `gecegor.onnx` ve derlenmiş `artifacts.zip`. İndirme gerekmez.
 - **Görev türü:** Nesne tespiti, iki sınıf (`Insan`, `Arac`)
 - **Başarım metriği ve gerekçesi:** mAP@0.5. Arama kurtarmada öncelik, kişinin veya aracın varlığını ve yaklaşık yerini bulmaktır. Kutunun piksel hassasiyeti ikincildir, bu nedenle 0,5 örtüşme eşiği yeterlidir. Ortalama kesinlik tek bir güven eşiğine bağlı kalmadan hem kaçırılan hem yanlış bulunan hedefleri yansıtır. İki sınıfın eşit ağırlıkla ortalaması, sayıca fazla olan sınıfın sonucu gizlemesini önler.
 - **Eğitim verisi:** Open Images V7 resmî eğitim bölümünden 34.877 kare (29.526'sı karanlık, 33.162'sinde insan, 6.767'sinde araç var). Doğrulama için ayrı 400 karanlık kare kullanıldı. Etiketi veya makine tahmini çocuk içeren kareler elendi. Test ve doğrulama karelerinin fotoğrafçılarına ait hiçbir kare eğitimde yoktur. Ayrıntılar [`training/README.md`](training/README.md) içinde.
 - **Test verisi:** `test-seti/` içinde 85 gerçek fotoğraf, 105 insan ve 68 araç kutusu. 70 karede en az bir hedef var, 15 kare boştur. İnsan 53, araç 41 karede bulunur. Hepsi parlaklık ölçütünü karşılar (ortalama gri düzey en çok 78, piksellerin en az yarısı 65 veya altında). Yapay karartma ve bulanıklaştırma yoktur. 37 kare Open Images resmî test, 13 kare resmî doğrulama bölümündendir. 35 kare resmî eğitim bölümünden ayrıldı, bu karelerin fotoğrafçılarının tüm kareleri eğitimden çıkarıldı. Kareler model sonuçlarına bakılmadan seçildi. Her aday büyütülüp tek tek incelendi. Yüzü veya plakası seçilebilen, yaşı belirsiz kişi içeren ya da etiketi eksik kareler elendi. Hedef 130 kareydi, uygun karanlık kare kalmadı ve ölçüt gevşetilmedi. Bu yüzden yakından görünen kişiler test setinde azdır. Küçük bir set olduğu için güven aralıkları geniştir. Ağırlık ve eşik seçiminde yalnız doğrulama kümesi kullanıldı.
 - **Eğitim süreci:** PyTorch 2 ile tek L4 GPU'da iki aşama: (a) algılayıcının TI ağırlıklarından ince ayarı, (b) aydınlatma ve algılamanın ortak ince ayarı, karelerin bir kısmında ışık yapay olarak azaltılarak. Eğitim karelerindeki eksik kutular YOLOX-x ile tamamlandı, bu ağ karta gitmez. İki aşama yaklaşık 4 saat sürdü. Her aşamanın en iyi ağırlığı doğrulama kümesiyle seçildi. Yolda bulunan dört hata ve düzeltmeleri [`training/`](training/README.md) altındadır.
-- **Hızlandırıcıya derleme:** edgeai-tidl-tools `11_00_06_00`, tensor bit = 8, kalibrasyon = 64 karanlık eğitim karesi, 5 iterasyon, accuracy_level = 1. Algılayıcının son dokuz evrişimi ve üç çıktısı 16 bittir, ağırlıklar kanal başına ölçeklenir. Kanal başına ölçek, bir ara denemede INT8 kaybını 4,2 puandan 0,6 puana indirdi. Teslim edilen modelde FP32 ile kart arasındaki fark 1,0 puandır. Docker ortamı ve komutlar [`training/tidl/`](training/tidl/README.md) altındadır.
-- **Hızlandırıcıda / CPU'da çalışan kısım:** Evrişim katmanlarının tamamı C7x-MMA'da çalışır: `gain_net` 17/17, `detector` 189/189 düğüm. CPU'ya düşen katman yoktur. Ön işlem, kazanç çarpımı, kutu çözümü ve NMS A53 çekirdeklerinde yapılır. `gain_net` ve `detector` iki ayrı C7x çekirdeğine atanır. Canlı gösterimde algılayıcının ikinci bir oturumu da `gain_net` ile aynı çekirdekte çalışır. Boru hattında hepsi aynı anda çalışır.
+- **Hızlandırıcıya derleme:** edgeai-tidl-tools `11_00_06_00`, tensor bit = 8, kalibrasyon = 64 karanlık eğitim karesi, 5 iterasyon, accuracy_level = 1. Algılayıcının son dokuz evrişimi ve üç çıktısı 16 bittir, ağırlıklar kanal başına ölçeklenir. Derleme komutları [TIDL kılavuzunda](training/tidl/README.md) yer alır.
+- **İş bölümü** — TIDL modelin 212 düğümünün tamamını C7x üzerinde çalıştırır. CPU görüntüyü hazırlar, kutuları çözer ve NMS uygular. Canlı uygulamada iki C7x çekirdeğinde birer model oturumu farklı kareleri paralel işler.
 - **Hazır model kullanıldıysa:** Algılayıcı, TI [edgeai-modelzoo](https://github.com/TexasInstruments/edgeai-modelzoo) içindeki COCO ile eğitilmiş `yolox_s_lite` ağırlıklarından başlatıldı. Kendi YOLOX-Tiny modelimiz bu hazır modelin gerisinde kaldığı için bırakıldı. Sınıf çıktısı iki sınıfa indirildi, ağın tamamı bizim verimizle yeniden eğitildi. Eksik etiketleri tamamlamak için Megvii [YOLOX-x](https://github.com/Megvii-BaseDetection/YOLOX) kullanıldı (Apache-2.0). `gain_net` kendi tasarımımızdır, önceki sürümümüzden başladı.
 
 ## Sonuçlar
@@ -81,11 +81,12 @@ Tüm kart ölçümleri kendi kartımızda alındı. Komut: `sudo python3 olcum/c
 
 | 85 test karesi | Insan AP50 | Arac AP50 | mAP@0.5 |
 |---|---|---|---|
-| **Kart, TIDL INT8** | 0,804 | 0,787 | **0,796** |
-| Dizüstü, FP32 | 0,825 | 0,787 | 0,806 |
+| **Birleşik model, kart, TIDL INT8** | 0,7824 | 0,7864 | **0,7844** |
+| İki ayrı ağ, kart, TIDL INT8 | 0,804 | 0,787 | 0,796 |
+| İki ayrı ağ, dizüstü, FP32 | 0,825 | 0,787 | 0,806 |
 | Önceki modelimiz, kart, TIDL INT8 | 0,450 | 0,507 | 0,479 |
 
-FP32 sonucunun %95 güven aralığı 0,735–0,880'dir (1.000 bootstrap tekrarı). Set küçük olduğu için aralık geniştir. Aynı model 400 doğrulama karesinde 0,742 verdi. Test setinde yakından görünen kişiler az olduğundan sahadaki başarım farklı olabilir.
+Aşağıdaki FP32 analizleri ve boyuta göre ölçümler birleşim öncesindeki iki ayrı ağa aittir. Birleşik model dolgu piksellerine de kazanç uygular. FP32 sonucunun %95 güven aralığı 0,735–0,880'dir (1.000 bootstrap tekrarı). Set küçük olduğu için aralık geniştir. Aynı model 400 doğrulama karesinde 0,742 verdi. Test setinde yakından görünen kişiler az olduğundan sahadaki başarım farklı olabilir.
 
 ### Hazır modele göre kazanç: karanlık arttıkça büyüyor
 
@@ -101,24 +102,20 @@ Gerçek karelerde hazır model bize çok yakındır, testte aradaki fark yalnız
 
 ### Hız
 
-| Aşama | C7x ile | Yalnız CPU |
-|---|---|---|
-| `gain_net` | 10,6 ms | 188 ms |
-| `detector` | 38,9 ms | 7.869 ms |
-
-| Koşul | Sonuç |
+| Ölçüm | Hız |
 |---|---|
-| **Canlı kamera 640×480, boru hattı** | **28 FPS** |
-| Tek test karesi tekrar tekrar, boru hattı (`src/olc.py`) | 26,0 FPS |
-| Test seti, dosya okuma dahil, tek algılayıcı oturumu | 17,6 FPS |
-| Test seti, kareler tek tek (`sonuc.json` içindeki `fps`) | 12,7 FPS |
-| Test seti, kare başına gecikme | ortalama 78,9 ms, p95 86,4 ms |
+| Brio 100, 640×480, canlı tespit | yaklaşık 30 FPS |
+| SSH tüneli üzerinden alınan MJPEG yayını | 29,7 FPS |
+| 85 fotoğraf, dosya okuma dahil paralel değerlendirme | 21,72 FPS |
+| Resmî sonuç dosyası, kareler tek tek | 17,96 FPS |
 
-Algılayıcı tek başına 38,9 ms sürer, bu da tek çekirdekte en çok yaklaşık 25 FPS demektir. Bu yüzden canlı gösterimde algılayıcının iki oturumu açılır, biri her C7x çekirdeğinde. Kareler sırayla iki çekirdeğe dağıtılır ve aynı sırayla toplanır. `gain_net` ikinci çekirdeği algılayıcıyla paylaşır. Bu düzenle kartta canlı hız 22'den 28 FPS'e çıktı, sınırı artık 30 FPS veren kameradır. Canlı ölçüm 40 saniyelik koşuda, yayın izlenmezken alındı. Kameradan gösterime gecikme ortalama 114 ms'dir. Doğruluk ölçümü kareleri tek tek işler, bu düzenden etkilenmez. Test seti daha yavaştır, çünkü kareler daha büyüktür ve AP hesabı için 0,001 güven eşiği kullanılır. Canlı gösterimde eşik 0,40'tır. Doğrulama kümesinde 0,20–0,60 arasındaki eşikler denendi. İki sınıfın F1 ortalaması 0,40–0,50 arasında en yüksekti (0,72–0,73). Kaçırmamak öncelikli olduğu için bu aralığın en düşüğü seçildi. Ham ölçümler [`docs/olcumler/`](docs/olcumler) altındadır.
+Yayın kapalıyken 924 kamera karesi işlendi. Kamera ve kuyruk sayaçlarında kayıp görülmedi. İlk 60 kare sonrasında ortalama gecikme 45,4 ms oldu. Bu süre ağ ve tarayıcı gecikmesini içermez. Ayrı bir canlı yayın denemesinde ilk 30 kareden sonraki 210 karenin istemciye geliş hızı ölçüldü. Canlı eşik 0,40, değerlendirme eşiği 0,001. [Ölçüm kayıtları](docs/olcumler/README.md).
+
+Birleşik modele geçince önceki sürüme göre canlı gecikme 114 ms'den 45,4 ms'ye indi. 85 fotoğraftaki mAP@0.5 ise 1,13 yüzde puan düştü. Canlı kullanımda daha düşük gecikme için birleşik modeli seçtik.
 
 ### Aydınlatma ağının etkisi
 
-Aynı algılayıcıyla ham ve aydınlatılmış görüntü karşılaştırıldı (FP32, mAP@0.5).
+Birleşim öncesindeki aynı algılayıcıyla ham ve aydınlatılmış görüntü karşılaştırıldı (FP32, mAP@0.5).
 
 | Kalan ışık | Doğrulama, ham | Doğrulama, aydınlatılmış | Test, ham | Test, aydınlatılmış |
 |---|---|---|---|---|
@@ -142,7 +139,7 @@ Video çekilince buraya eklenecek.
 
 ## Bu yarışmadaki katkı
 
-Proje bu yarışma için geliştirilmiştir. Yarışma süresinde yapılanlar: kazanç haritası ağının tasarımı ve eğitimi, hazır TI algılayıcısının karanlık için ince ayarı ve aydınlatmayla ortak eğitimi, iki ağın iki ayrı C7x çekirdeğine dağıtılması, karanlık kare seçimi, gizlilik ve fotoğrafçı sızıntısı denetimi içeren veri hattı, INT8 derleme ortamı, dört aşamalı boru hattı ve canlı gösterim.
+Proje bu yarışma için geliştirilmiştir. Yarışma süresinde yapılanlar: kazanç haritası ağının tasarımı ve eğitimi, hazır TI algılayıcısının karanlık için ince ayarı ve aydınlatmayla ortak eğitimi, iki ağın tek modelde birleştirilmesi ve iki C7x üzerinde paralel çalıştırılması, karanlık kare seçimi, gizlilik ve fotoğrafçı sızıntısı denetimi içeren veri hattı, INT8 derleme ortamı, dört aşamalı boru hattı ve canlı gösterim.
 
 ### Sıradaki adım
 

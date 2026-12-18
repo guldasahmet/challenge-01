@@ -185,22 +185,19 @@ class GercekModel(unittest.TestCase):
         uygulama = Uygulama(dizin, True, cift=True)
         ayar = ortak.ort.SessionOptions()
         ayar.intra_op_num_threads = 1
-        gain, detector = [ortak.ort.InferenceSession(str(dizin / ad), ayar, providers=[ortak.CPU])
-                          for ad in ("gain_net.onnx", "detector.onnx")]
+        referans = ortak.ort.InferenceSession(str(dizin / "gecegor.onnx"), ayar,
+                                              providers=[ortak.CPU])
         yollar = ortak.goruntuler(KOK / "test-seti/goruntuler")[:5]
         self.assertEqual(len(yollar), 5)
         kaynak = [(ortak.oku(yol), i) for i, yol in enumerate(yollar)]
         beklenen = []
         for kare, i in kaynak:
             rgb, (w, h) = letterbox(kare)
-            ham = rgb.transpose(2, 0, 1)[None].astype(np.float32) / 255
-            k = np.stack([cv2.resize(c, (160, 160), interpolation=cv2.INTER_AREA)
-                          for c in ham[0]])[None]
-            g, = gain.run(["gain"], {"lowres": k})
-            iyi = np.clip(ham * g, 0, 1)
-            iyi[:, :, h:, :] = iyi[:, :, :, w:] = 114/255
-            eski = decode(detector.run(["p8", "p16", "p32"], {"image": iyi}), (w, h), .4)
+            girdi = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None])
+            *tahmin, harita = referans.run(["p8", "p16", "p32", "kazanc"], {"image": girdi})
+            eski = decode(tahmin, (w, h), .4)
             yeni, kazanc, boyut, _ = uygulama.calistir(kare, .4, denetle=True)
+            np.testing.assert_allclose(kazanc, harita, atol=1e-5)
             self.assertGreater(len(eski), 0)
             self.assertEqual(len(yeni), len(eski))
             for kutu in eski:
