@@ -25,7 +25,7 @@ def kur():
         if hedef.exists():
             hedef.rename(Path(gecici) / "eski")
         yeni.rename(hedef)
-        print("İki ağın deneme çıkarımı başarılı.")
+        print("gecegor.onnx birleşik modelinin deneme çıkarımı başarılı.")
 
 
 baslat(kur)

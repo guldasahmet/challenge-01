@@ -101,8 +101,8 @@ def main():
                    help="Tüm seti ikinci kez işle ve okuma dahil boru hattı hızını ölç")
     a = p.parse_args()
     sonuc = degerlendir(Uygulama(a.model, a.cpu), a.test_seti, a.boru_hatti)
-    print("Ardışık FPS = 1000 / ortalama gecikme (ms). Ön işlem, iki ağ, kazanç "
-          "uygulama, kutu çözümü ve NMS dahil. Okuma, üç ısınma, AP ve yazma hariç.")
+    print("Ardışık FPS = 1000 / ortalama gecikme (ms). Ön işlem, gecegor, "
+          "kutu çözümü ve NMS dahil. Okuma, üç ısınma, AP ve yazma hariç.")
     metin = json.dumps(sonuc, indent=2, allow_nan=False)
     a.sonuc.parent.mkdir(parents=True, exist_ok=True)
     a.sonuc.write_text(metin + "\n", encoding="utf-8")

@@ -9,7 +9,7 @@ import onnx
 import onnxruntime as ort
 
 
-def samples(path, shape):
+def samples(path, shape, dtype=np.float32):
     files = sorted(path.glob("*.npy")) if path.is_dir() else [path]
     for file in files:
         data = np.load(file, mmap_mode="r", allow_pickle=False)
@@ -18,8 +18,8 @@ def samples(path, shape):
             data = data.reshape((1, *shape))
         elif shape[0] == 1 and data.shape[1:] == shape[1:]:
             data = data[:, None]
-        if data.shape[1:] != shape or data.dtype != np.float32:
-            raise ValueError(f"{file}: float32 {shape} bekleniyor, gelen {data.dtype} {data.shape}")
+        if data.shape[1:] != shape or data.dtype != dtype:
+            raise ValueError(f"{file}: {np.dtype(dtype)} {shape} bekleniyor, gelen {data.dtype} {data.shape}")
         for frame in data:
             if not np.isfinite(frame).all():
                 raise ValueError(f"{file}: sonsuz değer veya NaN bulundu.")
@@ -48,7 +48,7 @@ def main():
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--cikti", type=Path, required=True)
     parser.add_argument("--kalibrasyon", type=Path, required=True,
-                        help="Model düzeninde float32 .npy dosyası veya bunları içeren dizin")
+                        help="Model düzeninde float32 veya uint8 .npy dosyası veya bunları içeren dizin")
     parser.add_argument("--bit", type=int, choices=[8], default=8)
     parser.add_argument("--iterasyon", type=int, default=5)
     parser.add_argument("--ek", action="append", default=[], metavar="AD=DEĞER",
@@ -61,13 +61,15 @@ def main():
     model = onnx.shape_inference.infer_shapes(onnx.load(args.model))
     initializers = {v.name for v in model.graph.initializer}
     inputs = [v for v in model.graph.input if v.name not in initializers]
-    if len(inputs) != 1 or inputs[0].type.tensor_type.elem_type != onnx.TensorProto.FLOAT:
-        parser.error("Tek bir float32 girişi gerekiyor.")
+    types = {onnx.TensorProto.FLOAT: np.float32, onnx.TensorProto.UINT8: np.uint8}
+    if len(inputs) != 1 or inputs[0].type.tensor_type.elem_type not in types:
+        parser.error("Tek bir float32 veya uint8 girişi gerekiyor.")
     tensor = inputs[0]
+    dtype = types[tensor.type.tensor_type.elem_type]
     shape = tuple(d.dim_value for d in tensor.type.tensor_type.shape.dim)
     if not shape or min(shape) < 1:
         parser.error("Giriş boyutları sabit olmalı.")
-    count = sum(1 for _ in samples(args.kalibrasyon, shape))
+    count = sum(1 for _ in samples(args.kalibrasyon, shape, dtype))
     if not count:
         parser.error("Kalibrasyon örneği bulunamadı.")
     print(f"Kalibrasyon: {count} örnek, {tensor.name} {shape}, INT{args.bit}, accuracy_level=1")
@@ -96,7 +98,7 @@ def main():
     groups = report(folder, model.graph.node)
     if not groups:
         parser.error("C7x için uygun alt grafik yok.")
-    for frame in samples(args.kalibrasyon, shape):
+    for frame in samples(args.kalibrasyon, shape, dtype):
         # Ortalama çıkarma veya ölçekleme yapmadan doğrudan modele ver.
         session.run(None, {tensor.name: np.ascontiguousarray(frame)})
     del session

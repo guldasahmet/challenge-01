@@ -1,7 +1,6 @@
 """GeceGor-SAR için ortak çıkarım ve kutu işlemleri."""
 import argparse
 import os
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter, sleep
@@ -18,9 +17,10 @@ ADAY_SINIRI = 1000  # Izgara başına, NMS öncesi
 KOK = Path(__file__).resolve().parents[1]
 SINIFLAR = ("Insan", "Arac")
 ADIMLAR = (8, 16, 32)
-ASAMALAR = ("on_islem", "gain_net", "kazanc_uygulama", "detector", "cozum_nms")
-# İki ağ ayrı C7x çekirdeğinde, boru hattında aynı anda çalışır.
-CEKIRDEK = {"gain_net": 2, "detector": 1}
+ASAMALAR = ("on_islem", "gecegor", "cozum_nms")
+GIRDI = {"image": [1, 3, 640, 640]}
+CIKTILAR = {f"p{s}": [1, 7, 640 // s, 640 // s] for s in ADIMLAR}
+CIKTILAR["kazanc"] = [1, 3, 160, 160]
 TIDL = "TIDLExecutionProvider"
 CPU = "CPUExecutionProvider"
 
@@ -61,65 +61,20 @@ def _boyut(kare):
     return max(1, round(w*s)), max(1, round(h*s))
 
 
+def _yerlestir(kare, hedef):
+    x, y = boyut = _boyut(kare)
+    cv2.resize(kare, boyut, dst=hedef[:y, :x])
+    hedef[y:] = hedef[:, x:] = 114
+    return boyut
+
+
 def letterbox(kare, rgb=None):
     """BGR kareyi sol üste yerleştir. Dolgusuz genişlik ve yüksekliği de döndür."""
-    boyut = _boyut(kare)
     if rgb is None:
         rgb = np.empty((640, 640, 3), np.uint8)
-    x, y = boyut
-    rgb[y:] = 114
-    rgb[:, x:] = 114
-    cv2.resize(kare, boyut, dst=rgb[:y, :x])
+    x, y = boyut = _yerlestir(kare, rgb)
     cv2.cvtColor(rgb[:y, :x], cv2.COLOR_BGR2RGB, dst=rgb[:y, :x])
     return rgb, boyut
-
-
-RENK = np.arange(256, dtype=np.float32) / 255
-DOLGU = RENK[114]
-
-
-def tensor(rgb, hedef=None):
-    if hedef is None:
-        hedef = np.empty((1, 3, *rgb.shape[:2]), np.float32)
-    for kanal, duzlem in zip(cv2.split(rgb), hedef[0]):
-        cv2.LUT(kanal, RENK, dst=duzlem)
-    return hedef
-
-
-def kucult(ham, hedef=None):
-    if hedef is None:
-        hedef = np.empty((1, 3, 160, 160), np.float32)
-    for kanal, duzlem in zip(ham[0], hedef[0]):
-        cv2.resize(kanal, (160, 160), dst=duzlem, interpolation=cv2.INTER_AREA)
-    return hedef
-
-
-def _hazirla(kanal, ham, kucuk):
-    y, x = kanal.shape
-    cv2.LUT(kanal, RENK, dst=ham[:y, :x])
-    ham[y:] = ham[:, x:] = DOLGU
-    # Son 4x4 blok kısmen dolgu içerebilir.
-    w, h = (x+3)//4, (y+3)//4
-    cv2.resize(ham[:4*h, :4*w], (w, h), dst=kucuk[:h, :w], interpolation=cv2.INTER_AREA)
-    kucuk[h:] = kucuk[:, w:] = DOLGU
-
-
-def _carp(kanal, kazanc):
-    cv2.multiply(kanal, kazanc, dst=kanal)
-    # Ağın kazancı ve görüntü zaten sıfır veya pozitif.
-    cv2.threshold(kanal, 1, 1, cv2.THRESH_TRUNC, dst=kanal)
-
-
-def kazanc_uygula(ham, kazanc, boyut, havuz=None):
-    x, y = boyut
-    if havuz is None:
-        np.multiply(ham, kazanc, out=ham)
-        np.clip(ham, 0, 1, out=ham)
-        ham[:, :, y:, :] = ham[:, :, :, x:] = DOLGU
-    else:
-        # Hazırlanan dolguya dokunma.
-        list(havuz.map(_carp, ham[0, :, :y, :x], kazanc[0, :, :y, :x]))
-    return ham
 
 
 def iou(kutu, kutular):
@@ -249,7 +204,8 @@ def tidl_hazir(acilis_payi=60):
         f"Kartı yeniden başlatıp tekrar çalıştırın.")
 
 
-def oturum(dizin, ad, cpu, girdi, ciktilar, kok, cekirdek=None):
+def oturum(dizin, cpu, kok, cekirdek):
+    ad = "gecegor"
     saglayici = CPU if cpu else TIDL
     if saglayici not in ort.get_available_providers():
         raise RuntimeError(f"{saglayici} bulunamadı. CPU denemesi için --cpu verin.")
@@ -269,7 +225,7 @@ def oturum(dizin, ad, cpu, girdi, ciktilar, kok, cekirdek=None):
         dogrula(dizin, kok, ad)
         klasor = (kok / ad).resolve()
         liste.insert(0, (TIDL, {"artifacts_folder": str(klasor), "debug_level": "0",
-                                "core_number": str(cekirdek or CEKIRDEK[ad]),
+                                "core_number": str(cekirdek),
                                 "tidl_tools_path": os.getenv("TIDL_TOOLS_PATH", "")}))
     ot = ort.InferenceSession(str(yol), sess_options=ayar, providers=liste)
     ot.disable_fallback()
@@ -277,79 +233,55 @@ def oturum(dizin, ad, cpu, girdi, ciktilar, kok, cekirdek=None):
     print(f"{ad} oturum sağlayıcıları: {', '.join(etkin)}", flush=True)
     if not etkin or etkin[0] != saglayici:
         raise RuntimeError(f"{ad} için {saglayici} etkinleştirilemedi.")
-    for bilgiler, beklenen in [(ot.get_inputs(), girdi), (ot.get_outputs(), ciktilar)]:
+    for bilgiler, beklenen, tur in [(ot.get_inputs(), GIRDI, "tensor(uint8)"),
+                                    (ot.get_outputs(), CIKTILAR, "tensor(float)")]:
         if ({v.name: v.shape for v in bilgiler} != beklenen
-                or any(v.type != "tensor(float)" for v in bilgiler)):
-            raise ValueError(f"{ad} için beklenen float32 arayüzü: {beklenen}")
+                or any(v.type != tur for v in bilgiler)):
+            raise ValueError(f"{ad} için beklenen {tur} arayüzü: {beklenen}")
     return ot
 
 
 class Tampon:
     def __init__(self):
         self.bgr = np.empty((640, 640, 3), np.uint8)
-        self.ham = np.empty((1, 3, 640, 640), np.float32)
-        self.kucuk = np.empty((1, 3, 160, 160), np.float32)
+        self.ham = np.empty(GIRDI["image"], np.uint8)
+        self.kazanc = None
 
 
 class Uygulama:
-    def __init__(self, dizin, cpu, kok=None, *, is_parcacigi=4, cift=False):
+    def __init__(self, dizin, cpu, kok=None, *, is_parcacigi=4, cift=None):
         cv2.setNumThreads(is_parcacigi)
         kok = kok or dizin / "artifacts"
         print(f"ONNX Runtime {ort.__file__}", flush=True)
-        self.kazanc = oturum(dizin, "gain_net", cpu, {"lowres": [1, 3, 160, 160]},
-                             {"gain": [1, 3, 640, 640]}, kok)
-        self.basliklar = {f"p{s}": [1, 7, 640 // s, 640 // s] for s in ADIMLAR}
-        self.tespit = oturum(dizin, "detector", cpu, {"image": [1, 3, 640, 640]},
-                             self.basliklar, kok)
-        # cift: boru hattında ikinci algılayıcı oturumu diğer C7x çekirdeğinde çalışır.
-        self.tespitler = [self.tespit]
-        if cift:
-            self.tespitler.append(oturum(dizin, "detector", cpu, {"image": [1, 3, 640, 640]},
-                                         self.basliklar, kok, cekirdek=CEKIRDEK["gain_net"]))
+        if cift is None:
+            cift = not cpu
+        self.tespitler = [oturum(dizin, cpu, kok, i) for i in ((1, 2) if cift else (1,))]
         self.etiket = "CPU" if cpu else "TIDL oturumu"
-        self.havuz = ThreadPoolExecutor(4)
         self.tampon = Tampon()
-        self.ham = self.tampon.ham
-        self.rgb = self.tampon.bgr[:, :, ::-1]
-        self.kanallar = np.empty((3, 640, 640), np.uint8)
 
     @contextmanager
     def boru_olcumu(self):
-        """Yalnız ardışık ölçüm bittikten sonra, canlı yayın dışında kullanılır."""
         onceki = cv2.getNumThreads()
         cv2.setNumThreads(1)
         try:
             yield
         finally:
-            # Hata halinde havuzda hâlâ çalışan kanallar olabilir.
-            self.havuz.shutdown()
             cv2.setNumThreads(onceki)
-            self.havuz = ThreadPoolExecutor(4)
 
     def hazirla(self, kare, tampon):
-        x, y = boyut = _boyut(kare)
-        bgr = tampon.bgr
-        cv2.resize(kare, boyut, dst=bgr[:y, :x])
-        bgr[y:] = bgr[:, x:] = 114
-        kanallar = cv2.split(bgr[:y, :x], list(self.kanallar[:, :y, :x]))
-        list(self.havuz.map(_hazirla, kanallar[::-1], tampon.ham[0], tampon.kucuk[0]))
+        boyut = _yerlestir(kare, tampon.bgr)
+        # BGR kanallarını doğrudan RGB düzlemlerine yaz.
+        cv2.split(tampon.bgr, list(tampon.ham[0, ::-1]))
         return boyut
 
-    def iyilestir(self, tampon, boyut, denetle=False):
-        """Kareyi yerinde aydınlat, kazanç ağının bittiği anı döndür."""
-        g, = self.kazanc.run(["gain"], {"lowres": tampon.kucuk})
-        an = perf_counter()
-        if denetle:
-            cikti_dogrula("gain", g, tampon.ham.shape)
-        kazanc_uygula(tampon.ham, g, boyut, self.havuz)
-        return an
-
     def tespit_et(self, tampon, denetle=False, ot=None):
-        p = (ot or self.tespit).run(list(self.basliklar), {"image": tampon.ham})
+        ot = ot or self.tespitler[0]
+        p = ot.run(list(CIKTILAR), {"image": tampon.ham})
         if denetle:
-            for (ad, sekil), veri in zip(self.basliklar.items(), p, strict=True):
+            for (ad, sekil), veri in zip(CIKTILAR.items(), p, strict=True):
                 cikti_dogrula(ad, veri, sekil)
-        return p
+        tampon.kazanc = p[-1]
+        return p[:-1]
 
     def coz(self, p, boyut, esik):
         kutular = adaylar(p, boyut, esik)
@@ -357,17 +289,14 @@ class Uygulama:
         return nms(kutular)
 
     def calistir(self, kare, esik=ESIK, denetle=False):
-        """İyileştirilmiş görüntü bir sonraki çağrıya kadar geçerlidir."""
         t = [perf_counter()]
         boyut = self.hazirla(kare, self.tampon)
-        t.append(perf_counter())
-        t.append(self.iyilestir(self.tampon, boyut, denetle))
         t.append(perf_counter())
         p = self.tespit_et(self.tampon, denetle)
         t.append(perf_counter())
         kutular = self.coz(p, boyut, esik)
         t.append(perf_counter())
-        return kutular, self.ham, boyut, np.diff(t) * 1000
+        return kutular, self.tampon.kazanc, boyut, np.diff(t) * 1000
 
 
 def cikti_dogrula(ad, veri, sekil):

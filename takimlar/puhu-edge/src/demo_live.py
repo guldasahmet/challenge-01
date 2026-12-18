@@ -147,12 +147,15 @@ def dosyadan(yol, dur, tekrarla):
             return
 
 
-def goster(bgr, iyi, boyut, kutular, bilgi):
+def goster(bgr, kazanc, boyut, kutular, bilgi):
     w, h = boyut
     pano = np.zeros((h + 40, 2 * w, 3), np.uint8)
     pano[40:, :w] = bgr[:h, :w]
     sag = pano[40:, w:]
-    cv2.merge([cv2.convertScaleAbs(c[:h, :w], alpha=255) for c in iyi[0, ::-1]], dst=sag)
+    # Dört kat ölçeği ve sınırdaki komşu örneği koru.
+    kucuk = cv2.merge(list(kazanc[0, ::-1, :(h+5)//4, :(w+5)//4]))
+    carpan = cv2.resize(kucuk, None, fx=4, fy=4, interpolation=cv2.INTER_LINEAR)
+    cv2.multiply(bgr[:h, :w], carpan[:h, :w], dst=sag, dtype=cv2.CV_8U)
     for x1, y1, x2, y2, puan, c in kutular:
         renk = [(68, 245, 155), (0, 191, 255)][int(c)]
         x, y = int(x1*w), int(y1*h)
@@ -222,6 +225,8 @@ def main():
     son_uyari = float("-inf")
     bayat = max(1.0, 3 / a.fps)
 
+    sayac = dict(kamera=0, ilk=0, son=0) if os.getenv("PUHU_SAYAC") == "1" else None
+
     def kareler():
         no = 0
         while not dur.is_set():
@@ -230,12 +235,14 @@ def main():
                 return
             kare, zaman = veri or (None, 0)
             if yeni != no:
+                if sayac is not None:
+                    sayac["kamera"] += yeni - no - 1
                 no = yeni
                 yield kare, zaman
             elif not a.source and monotonic() - zaman >= bayat:
                 yield None, zaman
 
-    akim = akis(uygulama, kareler(), a.esik, dur, a.ardisik)
+    akim = akis(uygulama, kareler(), a.esik, dur, a.ardisik, sayac=sayac)
     gecikme = None
     try:
         for tampon, zaman, boyut, kutular in akim:
@@ -261,6 +268,8 @@ def main():
                 if not izleniyor:
                     zamanlar.append(simdi)
                 bilgi = f"{uygulama.etiket} | {len(zamanlar)} FPS (son 1 sn)"
+                if sayac is not None:
+                    bilgi += " | atilan kamera={kamera} ilk={ilk} son={son}".format(**sayac)
                 if not izleniyor:
                     if not http:
                         print(f"{bilgi} | gecikme {(simdi-zaman)*1000:.1f} ms | "
@@ -268,7 +277,7 @@ def main():
                     continue
                 if gecikme is not None:
                     bilgi += f" | onceki gecikme {gecikme:.1f} ms"
-                pano = goster(tampon.bgr, tampon.ham, boyut, kutular, bilgi)
+                pano = goster(tampon.bgr, tampon.kazanc, boyut, kutular, bilgi)
             if http:
                 panolar.koy(pano)
             else:

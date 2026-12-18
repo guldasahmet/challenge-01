@@ -1,10 +1,10 @@
-"""Derleme bilgisayarında model/artifacts/{gain_net,detector} dizinlerini paketle."""
+"""Derleme bilgisayarında model/artifacts/gecegor dizinlerini paketle."""
 import hashlib
 import json
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
-AGLAR = ("gain_net", "detector")
+AGLAR = ("gecegor",)
 
 
 def sha256(yol):
@@ -42,7 +42,7 @@ def incele(klasor, toplam):
 def dogrula(model, kok, ad):
     ozet = json.loads((kok / "ozet.json").read_text())
     if not isinstance(ozet, dict) or set(ozet) != set(AGLAR):
-        raise ValueError("ozet.json iki ağın derleme bilgisini içermeli.")
+        raise ValueError("ozet.json gecegor ağının derleme bilgisini içermeli.")
     bilgi = ozet[ad]
     if (not isinstance(bilgi, dict)
             or any(type(bilgi.get(k)) is not int or bilgi[k] < 0 for k in ("c7x", "cpu"))

@@ -5,6 +5,7 @@ model/artifacts/
 *.onnx
 !model/gain_net.onnx
 !model/detector.onnx
+!model/gecegor.onnx
 *.engine
 *.trt
 *.hef

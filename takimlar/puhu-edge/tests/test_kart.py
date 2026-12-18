@@ -1,5 +1,5 @@
 """Geçici CPU ortamında python -m unittest discover -s tests ile çalıştırılır.
-Test için ayrıca onnx==1.14.1 gerekir. Tüm örnekler geçici dizinde üretilir.
+Test için ayrıca onnx==1.14.1 gerekir. Gerçek model testi model/ ve test-seti/ kullanır.
 """
 import json
 import os
@@ -29,9 +29,9 @@ import demo_live
 from boru import akis
 from paketle import paketle, dogrula
 import ortak
-from ortak import iou, kucult, ASAMALAR
+from ortak import iou, ASAMALAR
 from degerlendir import ap50, degerlendir
-from ortak import ADIMLAR, Uygulama, decode, kazanc_uygula, letterbox, nms, tensor
+from ortak import ADIMLAR, Uygulama, decode, letterbox, nms
 
 
 class Hesap(unittest.TestCase):
@@ -73,14 +73,6 @@ class Hesap(unittest.TestCase):
         a[300:, 2] = a[300:, 0] + 1
         np.testing.assert_array_equal(nms(a), a[[0, *range(300, 399)]])
 
-    def test_yuvarlama_ve_ortalama(self):
-        rgb, boyut = letterbox(np.zeros((541, 960, 3), np.uint8))
-        self.assertEqual(boyut, (640, 361))
-        rgb[0, 0] = 7
-        k = kucult(tensor(rgb))
-        self.assertEqual(k.dtype, np.float32)
-        np.testing.assert_allclose(k[0, :, 0, 0], 7/255/16)
-
     def test_ap(self):
         g = [np.array([[0, 0, 2, 2, 0]]), np.array([[0, 0, 2, 2, 0]])]
         t = [np.array([[0, 0, 1, 2, .9, 0], [0, 0, 2, 2, .8, 0]]),
@@ -89,13 +81,16 @@ class Hesap(unittest.TestCase):
         self.assertIsNone(ap50(g, t, 1))
         self.assertEqual(ap50(g, [[], []], 0), 0)
 
-    def test_renk_dolgu(self):
-        rgb, boyut = letterbox(np.full((4, 2, 3), [255, 0, 100], np.uint8))
-        ham = tensor(rgb)
-        iyi = kazanc_uygula(ham, 2, boyut)
-        self.assertEqual(iyi.dtype, np.float32)
-        np.testing.assert_allclose(iyi[0, :, 0, 0], [200/255, 0, 1])
-        np.testing.assert_allclose(iyi[0, :, 0, 320], 114/255)
+    def test_goster(self):
+        rng = np.random.default_rng(7)
+        bgr = rng.integers(0, 256, (640, 640, 3), dtype=np.uint8)
+        g = rng.uniform(-.1, 3, (1, 3, 160, 160)).astype(np.float32)
+        tam = cv2.resize(g[0].transpose(1, 2, 0), (640, 640), interpolation=cv2.INTER_LINEAR)
+        iyi = np.clip(np.rint(bgr * tam[:, :, ::-1]), 0, 255).astype(np.uint8)
+        for w, h in [(640, 480), (640, 361), (427, 640), (640, 640)]:
+            pano = demo_live.goster(bgr, g, (w, h), [], "")
+            np.testing.assert_array_equal(pano[40:, :w], bgr[:h, :w])
+            np.testing.assert_array_equal(pano[40:, w:], iyi[:h, :w])
 
     def test_yetenek(self):
         for kip, beklenen in [(1, True), (0x4000, False), (3, False), (0x8000, False)]:
@@ -173,15 +168,51 @@ def modeller(dizin):
         onnx.checker.check_model(m)
         onnx.save(m, dizin / (ad + ".onnx"))
 
-    kaydet("gain_net", bilgi("lowres", 3, 160), [bilgi("gain", 3, 640)],
-           [h.make_node("Conv", ["lowres", "w", "b"], ["y"]),
-            h.make_node("Resize", ["y", "", "s"], ["gain"], mode="nearest")],
-           {"w": np.zeros((3, 3, 1, 1)), "b": [2]*3, "s": [1, 1, 4, 4]})
+    image = h.make_tensor_value_info("image", onnx.TensorProto.UINT8, [1, 3, 640, 640])
     w = np.zeros((7, 3, 1, 1))
-    w[4, 0] = 40
-    kaydet("detector", bilgi("image", 3, 640), [bilgi(f"p{s}", 7, 640//s) for s in ADIMLAR],
-           [h.make_node("Conv", ["image", "w", "b"], [f"p{s}"], strides=[s, s])
-            for s in ADIMLAR], {"w": w, "b": [0, 0, 0, 0, -30, 10, 10]})
+    w[4, 0] = 1
+    kaydet("gecegor", image, [bilgi(f"p{s}", 7, 640//s) for s in ADIMLAR]
+           + [bilgi("kazanc", 3, 160)],
+           [h.make_node("Cast", ["image"], ["x"], to=onnx.TensorProto.FLOAT),
+            h.make_node("AveragePool", ["x"], ["kazanc"], kernel_shape=[4, 4], strides=[4, 4])]
+           + [h.make_node("Conv", ["x", "w", "b"], [f"p{s}"], strides=[s, s])
+              for s in ADIMLAR], {"w": w, "b": [0, 0, 0, 0, -124, 10, 10]})
+
+
+class GercekModel(unittest.TestCase):
+    def test_fp32_kutular(self):
+        dizin = KOK / "model"
+        uygulama = Uygulama(dizin, True, cift=True)
+        ayar = ortak.ort.SessionOptions()
+        ayar.intra_op_num_threads = 1
+        gain, detector = [ortak.ort.InferenceSession(str(dizin / ad), ayar, providers=[ortak.CPU])
+                          for ad in ("gain_net.onnx", "detector.onnx")]
+        yollar = ortak.goruntuler(KOK / "test-seti/goruntuler")[:5]
+        self.assertEqual(len(yollar), 5)
+        kaynak = [(ortak.oku(yol), i) for i, yol in enumerate(yollar)]
+        beklenen = []
+        for kare, i in kaynak:
+            rgb, (w, h) = letterbox(kare)
+            ham = rgb.transpose(2, 0, 1)[None].astype(np.float32) / 255
+            k = np.stack([cv2.resize(c, (160, 160), interpolation=cv2.INTER_AREA)
+                          for c in ham[0]])[None]
+            g, = gain.run(["gain"], {"lowres": k})
+            iyi = np.clip(ham * g, 0, 1)
+            iyi[:, :, h:, :] = iyi[:, :, :, w:] = 114/255
+            eski = decode(detector.run(["p8", "p16", "p32"], {"image": iyi}), (w, h), .4)
+            yeni, kazanc, boyut, _ = uygulama.calistir(kare, .4, denetle=True)
+            self.assertGreater(len(eski), 0)
+            self.assertEqual(len(yeni), len(eski))
+            for kutu in eski:
+                es = yeni[np.argmax(iou(kutu, yeni))]
+                self.assertEqual(es[5], kutu[5])
+                self.assertGreater(iou(kutu, es[None])[0], .90)
+                self.assertAlmostEqual(es[4], kutu[4], delta=.1)
+            beklenen.append((i, boyut, yeni.tobytes(), kazanc.tobytes()))
+        with uygulama.boru_olcumu():
+            gelen = [(i, boyut, kutu.tobytes(), t.kazanc.tobytes())
+                     for t, i, boyut, kutu in akis(uygulama, kaynak, .4)]
+        self.assertEqual(gelen, beklenen)
 
 
 class TidlHazir(unittest.TestCase):
@@ -232,6 +263,19 @@ class Akis(unittest.TestCase):
         self.demo = [sys.executable, str(KOK / "src/demo_live.py"), "--cpu", "--model",
                      str(self.d), "--source"]
 
+    def test_kalibrasyon(self):
+        from training.tidl.derle import samples
+
+        komut = [sys.executable, KOK / "training/tidl/kalibrasyon.py",
+                 "--goruntuler", self.g, "--cikti", self.d, "--gecegor"]
+        subprocess.run(komut, check=True, timeout=10)
+        sekil = (1, 3, 640, 640)
+        kare, = samples(self.d / "gecegor", sekil, np.uint8)
+        rgb, _ = letterbox(self.kare)
+        np.testing.assert_array_equal(kare, rgb.transpose(2, 0, 1)[None])
+        with self.assertRaises(ValueError):
+            list(samples(self.d / "gecegor", sekil, np.float32))
+
     def test_degerlendirme(self):
         ortam = dict(os.environ, TEST_SETI=str(self.d), CIKTI_DIZINI=str(self.d),
                      TAKIM_DIZINI=str(KOK))
@@ -240,6 +284,9 @@ class Akis(unittest.TestCase):
         sonuc = json.loads((self.d / "sonuc.json").read_text())
         self.assertEqual(sonuc["metrik_degeri"], 1)
         self.assertEqual(sonuc["ornek_sayisi"], 1)
+        for ad in ("on_islem", "gecegor", "cozum_nms"):
+            for olcu in ("ort_ms", "p95_ms"):
+                self.assertIn(f"{ad}_{olcu}", sonuc["ek_metrikler"])
         self.assertGreater(sonuc["ek_metrikler"]["fps_boru_hatti"], 0)
         for ad in ("Insan", "Arac"):
             self.assertEqual(sonuc["ek_metrikler"]["GT_" + ad], 1)
@@ -259,12 +306,24 @@ class Akis(unittest.TestCase):
         with uygulama.boru_olcumu():
             (tampon, _, gelen, sonuc), = akis(uygulama, [(self.kare, 0)], .3)
         self.assertEqual(boyut, gelen)
-        np.testing.assert_array_equal(tampon.ham, iyi)
+        np.testing.assert_array_equal(tampon.kazanc, iyi)
         np.testing.assert_array_equal(sonuc, kutu)
+
+    def test_cift_olcum_ardisik_ile_ayni(self):
+        uygulama = Uygulama(self.d, True, cift=True)
+        kaynak = [(self.kare + i, i) for i in range(5)]
+
+        def sonuc(ardisik):
+            return [(i, boyut, tampon.ham.tobytes(), tampon.kazanc.tobytes(), kutu.tobytes())
+                    for tampon, i, boyut, kutu in akis(uygulama, kaynak, .3, ardisik=ardisik)]
+
+        beklenen = sonuc(True)
+        with uygulama.boru_olcumu():
+            self.assertEqual(sonuc(False), beklenen)
 
     def test_baslik_sigiyor(self):
         bilgi = "TIDL oturumu | 30 FPS (son 1 sn) | onceki gecikme 123.4 ms"
-        iyi = np.zeros((1, 3, 320, 640), np.float32)
+        iyi = np.zeros((1, 3, 160, 160), np.float32)
         for w in (320, 640):
             pano = demo_live.goster(self.kare, iyi, (w, 320), [], bilgi)
             self.assertTrue(pano[:40, w:].any())
@@ -311,6 +370,51 @@ class Akis(unittest.TestCase):
                 self.assertFalse(isci.is_alive(), "boru hattı kilitlendi")
                 self.assertEqual([str(h) for h in sonuc], ["c7x"])
 
+    def test_canli_seritler(self):
+        uygulama = Uygulama(self.d, True, is_parcacigi=1, cift=True)
+        basladi, devam, gosterildi = (threading.Event() for _ in range(3))
+        sayi, gelen, hatalar = [0, 0], [], []
+        sayac = dict(ilk=0, son=0)
+        asil = uygulama.tespit_et
+
+        def tespit(tampon, ot):
+            sayi[uygulama.tespitler.index(ot)] += 1
+            if not basladi.is_set():
+                basladi.set()
+                self.assertTrue(devam.wait(5))
+            return asil(tampon, ot=ot)
+
+        def kaynak():
+            # İlk oturum meşgulken diğer oturum kalan tüm kareleri alabilmeli.
+            try:
+                yield self.kare, 0
+                self.assertTrue(basladi.wait(2))
+                for i in range(1, 17):
+                    yield self.kare, i
+                    self.assertTrue(gosterildi.wait(2))
+                    gosterildi.clear()
+            finally:
+                devam.set()
+
+        def kos():
+            try:
+                for _, i, _, _ in akis(uygulama, kaynak(), .3, threading.Event(), sayac=sayac):
+                    gelen.append(i)
+                    gosterildi.set()
+            except Exception as hata:
+                hatalar.append(hata)
+
+        with patch.object(uygulama, "tespit_et", side_effect=tespit):
+            isci = threading.Thread(target=kos, daemon=True)
+            isci.start()
+            isci.join(10)
+        self.assertFalse(isci.is_alive(), "ortak kuyruk kilitlendi")
+        if hatalar:
+            raise hatalar[0]
+        self.assertEqual(sayac, dict(ilk=0, son=1))
+        self.assertEqual(sorted(sayi), [1, 16])
+        self.assertEqual(gelen, list(range(1, 17)))
+
     def test_canli_bitis_isareti_atilmaz(self):
         # Ortak çıkış doluyken bitiş işareti yeni kare yüzünden atılmamalı.
         uygulama = Uygulama(self.d, True, is_parcacigi=1, cift=True)
@@ -350,14 +454,11 @@ class Akis(unittest.TestCase):
         for h, w in [(576, 1024), (960, 541), (541, 960), (640, 640)]:
             kare = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
             rgb, boyut = letterbox(kare)
-            ham = rgb.transpose(2, 0, 1)[None].astype(np.float32) / 255
-            kucuk = ham.reshape(1, 3, 160, 4, 160, 4).mean(axis=(3, 5))
-            _, iyi, gelen, _ = uygulama.calistir(kare)
+            gelen = uygulama.hazirla(kare, uygulama.tampon)
             self.assertEqual(boyut, gelen)
-            np.testing.assert_array_equal(uygulama.rgb, rgb)
-            np.testing.assert_allclose(uygulama.tampon.kucuk, kucuk, atol=1e-6, rtol=0)
-            beklenen = kazanc_uygula(ham, 2, boyut)
-            np.testing.assert_allclose(iyi, beklenen, atol=1e-6, rtol=0)
+            self.assertEqual(uygulama.tampon.ham.dtype, np.uint8)
+            np.testing.assert_array_equal(uygulama.tampon.ham, rgb.transpose(2, 0, 1)[None])
+            np.testing.assert_array_equal(uygulama.tampon.bgr, rgb[:, :, ::-1])
 
     def test_tampon_devri(self):
         for ardisik, cift in ((True, False), (False, False), (False, True)):
@@ -370,7 +471,7 @@ class Akis(unittest.TestCase):
                 self.assertEqual(boyut, (640, 320))
                 self.assertEqual(len(kutu), 0)
                 self.assertTrue((tampon.bgr[:320] == i).all())
-                self.assertTrue((tampon.ham[:, :, :320] == np.float32(2*i/255)).all())
+                self.assertTrue((tampon.ham[:, :, :320] == i).all())
             self.assertEqual(gelen, list(range(16 + cift)))
 
     def test_canli_son_kare(self):
@@ -387,20 +488,22 @@ class Akis(unittest.TestCase):
             bitti.set()
 
         gelen = []
-        for tampon, i, _, _ in akis(uygulama, kaynak(), .3, threading.Event()):
+        sayac = dict(ilk=0, son=0)
+        for tampon, i, _, _ in akis(uygulama, kaynak(), .3, threading.Event(), sayac=sayac):
             self.assertTrue(bitti.wait(5))
             self.assertTrue((tampon.bgr[:320] == i).all())
             gelen.append(i)
         self.assertEqual(gelen, sorted(gelen))
         self.assertEqual(gelen[-1], 19)
         self.assertLess(len(gelen), 20)
+        self.assertEqual(len(gelen) + sum(sayac.values()), 20)
 
     def test_map_ve_isinma(self):
         # İnsan bulundu, araç kaçırıldı. İlk üç çağrının süresi ölçüme girmemeli.
         uygulama = MagicMock()
         insan = np.array([[20/640, 20/320, 28/640, 28/320, .9, 0]])
-        uygulama.calistir.side_effect = [(insan, None, None, [99]*5)] * 3 + [
-            (insan, None, None, [1, 2, 3, 2, 2])]
+        uygulama.calistir.side_effect = [(insan, None, None, [99]*3)] * 3 + [
+            (insan, None, None, [1, 7, 2])]
         sonuc = degerlendir(uygulama, self.d)
         self.assertEqual(sonuc["metrik_degeri"], .5)
         self.assertEqual(sonuc["fps"], 100)
@@ -433,41 +536,55 @@ class Akis(unittest.TestCase):
 
     def derleme(self):
         kok = self.d / "artifacts"
-        for ad in ("gain_net", "detector"):
-            klasor = kok / ad
-            klasor.mkdir(parents=True)
-            (klasor / "onnxrtMetaData.txt").write_text("0:subGraphName=a")
-            for dosya in ("allowedNode.txt", "a_tidl_net.bin", "a_tidl_io_1.bin"):
-                (klasor / dosya).write_text("1 1 0")
+        klasor = kok / "gecegor"
+        klasor.mkdir(parents=True)
+        (klasor / "onnxrtMetaData.txt").write_text("0:subGraphName=a")
+        for dosya in ("allowedNode.txt", "a_tidl_net.bin", "a_tidl_io_1.bin"):
+            (klasor / dosya).write_text("1 1 0")
         paketle(self.d)
         return kok
 
     def test_paket(self):
         kok = self.derleme()
         with ZipFile(self.d / "artifacts.zip") as z:
-            bilgi = json.loads(z.read("ozet.json"))["detector"]
-            self.assertEqual((bilgi["c7x"], bilgi["cpu"]), (1, 2))
-        dogrula(self.d, kok, "detector")
-        (self.d / "detector.onnx").write_bytes(b"")
+            self.assertEqual({ad.split("/")[0] for ad in z.namelist()}, {"gecegor", "ozet.json"})
+            bilgi = json.loads(z.read("ozet.json"))["gecegor"]
+            self.assertEqual((bilgi["c7x"], bilgi["cpu"]), (1, 4))
+        dogrula(self.d, kok, "gecegor")
+        model = self.d / "gecegor.onnx"
+        asil = model.read_bytes()
+        model.write_bytes(b"")
         with self.assertRaises(ValueError):
-            dogrula(self.d, kok, "detector")
-        for s in ("1 999 0", "1 1 0 1", "1 2 0 0", "1 1 2", "1 1 -1"):
-            (kok / "gain_net/allowedNode.txt").write_text(s)
+            dogrula(self.d, kok, "gecegor")
+        model.write_bytes(asil)
+        for s in ("1 999 0", "1 1 0 1", "1 2 0 0", "1 1 5", "1 1 -1"):
+            (kok / "gecegor/allowedNode.txt").write_text(s)
             with self.assertRaises(ValueError):
-                dogrula(self.d, kok, "gain_net")
-        (kok / "gain_net/allowedNode.txt").write_text("1 1 0")
-        (kok / "gain_net/a_tidl_io_1.bin").rename(kok / "gain_net/b_tidl_io_1.bin")
+                dogrula(self.d, kok, "gecegor")
+        (kok / "gecegor/allowedNode.txt").write_text("1 1 0")
+        (kok / "gecegor/a_tidl_io_1.bin").rename(kok / "gecegor/b_tidl_io_1.bin")
         with self.assertRaises(ValueError):
-            dogrula(self.d, kok, "gain_net")
+            dogrula(self.d, kok, "gecegor")
 
     def test_cikti_kontrolu(self):
         uygulama = Uygulama(self.d, True)
         uygulama.calistir(self.kare, denetle=True)
-        uygulama.kazanc = MagicMock()
-        for g in (np.zeros(1, np.float32), np.full_like(uygulama.ham, np.inf)):
-            uygulama.kazanc.run.return_value = [g]
-            with self.assertRaisesRegex(ValueError, "gain"):
+        p = uygulama.tespit_et(uygulama.tampon)
+        ot = uygulama.tespitler[0] = MagicMock()
+        for g in (np.zeros(1, np.float32), np.full((1, 3, 160, 160), np.inf, np.float32)):
+            ot.run.return_value = [*p, g]
+            with self.assertRaisesRegex(ValueError, "kazanc"):
                 uygulama.calistir(self.kare, denetle=True)
+
+    def test_tidl_cekirdekleri(self):
+        self.derleme()
+        ot = Uygulama(self.d, True).tespitler[0]
+        with patch("ortak.ort.get_available_providers", return_value=[ortak.TIDL]), \
+                patch("ortak.tidl_hazir"), patch("ortak.ort.InferenceSession", return_value=ot) as ac, \
+                patch.object(ot, "get_providers", return_value=[ortak.TIDL]):
+            Uygulama(self.d, False)
+        self.assertEqual([c.kwargs["providers"][0][1]["core_number"]
+                          for c in ac.call_args_list], ["1", "2"])
 
     def test_oturum_cpuya_donerse(self):
         self.derleme()
@@ -486,7 +603,7 @@ class Akis(unittest.TestCase):
         self.assertTrue(dur.is_set() and hatalar)
 
     def test_kurulum(self):
-        # Sağlayıcı kaydını taklit et, iki ağı gerçek CPU oturumlarıyla çalıştır.
+        # Sağlayıcı kaydını taklit et, birleşik modeli gerçek CPU oturumuyla çalıştır.
         kok = self.derleme()
         eski = kok / "eski.bin"
         eski.touch()
@@ -510,7 +627,7 @@ ortak.tidl_hazir = lambda *a, **k: None
         subprocess.run([KOK / "kurulum.sh"], env=ortam, timeout=10, check=True)
         self.assertFalse(eski.exists())
         eski.touch()
-        (self.d / "gain_net.onnx").write_bytes(b"")
+        (self.d / "gecegor.onnx").write_bytes(b"")
         sonuc = subprocess.run([KOK / "kurulum.sh"], env=ortam, timeout=10, capture_output=True)
         self.assertNotEqual(sonuc.returncode, 0)
         self.assertTrue(eski.exists())
@@ -555,7 +672,12 @@ demo_live.main()
         yaz = cv2.VideoWriter(yol, cv2.VideoWriter_fourcc(*"MJPG"), 10, (640, 320))
         yaz.write(self.kare)
         yaz.release()
-        subprocess.run(self.demo + [yol], check=True, env=dict(os.environ, DISPLAY=""), timeout=15)
+        for deger in ("0", "1"):
+            ortam = dict(os.environ, DISPLAY="", PUHU_SAYAC=deger)
+            sonuc = subprocess.run(self.demo + [yol], check=True, env=ortam, timeout=15,
+                                   stdout=subprocess.PIPE, text=True)
+            satir = next(s for s in sonuc.stdout.splitlines() if " FPS " in s)
+            self.assertEqual("atilan kamera=0 ilk=0 son=0" in satir, deger == "1")
 
     def test_yayin(self):
         komut = self.demo + [str(self.g), "--web", "127.0.0.1:0"]

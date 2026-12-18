@@ -1,11 +1,11 @@
 """Canlı yayında bekleyen kareyi yenile, ölçümde tüm kareleri sırayla işle."""
 from queue import Empty, Full, Queue, SimpleQueue
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 
 from ortak import Tampon
 
 
-def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
+def akis(uygulama, kaynak, esik, dur=None, ardisik=False, sayac=None):
     """Kaynak (kare, zaman) verir. Tampon bir sonraki adıma kadar tüketicinindir."""
     if ardisik:
         for kare, zaman in kaynak:
@@ -18,17 +18,25 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
 
     canli = dur is not None
     dur = dur or Event()
-    # Algılayıcı oturumu iki ise kareler sırayla dağıtılır ve aynı sırayla toplanır.
-    n = len(getattr(uygulama, "tespitler", [None]))
-    ilk, orta = Queue(1), [Queue(1) for _ in range(n)]
-    # Ölçümde her algılayıcının kendi çıkışı vardır ve sıra korunur. Canlıda tek ortak
-    # çıkış en yeni kareleri tutar, eskiler zaman damgasıyla elenir.
-    son = [Queue(n)]*n if canli and n > 1 else [Queue(1) for _ in range(n)]
+    n = len(uygulama.tespitler)
+    # Canlıda boşalan şerit sıradaki kareyi alır. Ölçümde her şeridin sırası sabit.
+    ilk = [Queue(1)] * n if canli else [Queue(1) for _ in range(n)]
+    son = [Queue(n)] * n if canli else [Queue(1) for _ in range(n)]
+    kalan = n
+    son_kilit = Lock()
+    sayac_kilit = Lock()
     hatalar = []
     bos = SimpleQueue()
-    # Her aşamada ve her kuyrukta en fazla birer tampon bulunur.
-    for _ in range(5 + 3*n):
+    # Hazırlık, tüketici, girişler, işçiler ve çıkışlar.
+    for _ in range(2 + (1 if canli else n) + 2*n):
         bos.put(Tampon())
+
+    def at(veri, asama):
+        if veri[0] is not None:
+            bos.put(veri[0])
+        if sayac is not None:
+            with sayac_kilit:
+                sayac[asama] += 1
 
     def koy(kuyruk, veri):
         yenile = canli and isinstance(veri, tuple)
@@ -42,14 +50,12 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
                         eski = kuyruk.get_nowait()
                     except Empty:
                         continue
-                    if not isinstance(eski, tuple) or eski[1] > veri[1]:
-                        # Bitiş işareti ve daha yeni kare atılmaz: geri koy, gelen kareden vazgeç.
-                        koy(kuyruk, eski)
-                        if veri[0] is not None:
-                            bos.put(veri[0])
+                    asama = "ilk" if kuyruk is ilk[0] else "son"
+                    if eski[1] > veri[1]:
+                        kuyruk.put_nowait(eski)
+                        at(veri, asama)
                         return
-                    if eski[0] is not None:
-                        bos.put(eski[0])
+                    at(eski, asama)
 
     def al_bir(kuyruk):
         while not dur.is_set():
@@ -57,8 +63,6 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
                 veri = kuyruk.get(timeout=.1)
             except Empty:
                 continue
-            if isinstance(veri, Exception):
-                raise veri
             return veri
         return None
 
@@ -67,11 +71,11 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
             yield veri
 
     def hazirla():
-        for kare, zaman in kaynak:
+        for no, (kare, zaman) in enumerate(kaynak):
             if dur.is_set():
                 break
             if kare is None:
-                koy(ilk, (None, zaman, None))
+                koy(ilk[no % n], (None, zaman, None))
             else:
                 tampon = None
                 while tampon is None and not dur.is_set():
@@ -81,58 +85,53 @@ def akis(uygulama, kaynak, esik, dur=None, ardisik=False):
                         pass
                 if tampon is None:
                     break
-                koy(ilk, (tampon, zaman, uygulama.hazirla(kare, tampon)))
+                koy(ilk[no % n], (tampon, zaman, uygulama.hazirla(kare, tampon)))
 
-    def iyilestir():
-        for no, (tampon, zaman, boyut) in enumerate(al(ilk)):
-            if tampon is not None:
-                uygulama.iyilestir(tampon, boyut)
-            koy(orta[no % n], (tampon, zaman, boyut))
+        for kuyruk in ilk:
+            koy(kuyruk, None)
 
     def tespit(i):
-        ot = uygulama.tespitler[i] if n > 1 else None
+        nonlocal kalan
+        for tampon, zaman, boyut in al(ilk[i]):
+            p = None if tampon is None else uygulama.tespit_et(tampon, ot=uygulama.tespitler[i])
+            veri = (tampon, zaman, boyut, p)
+            if canli:
+                with son_kilit:
+                    koy(son[i], veri)
+            else:
+                koy(son[i], veri)
+        if canli:
+            # Ortak kuyruğa yalnız son işçi bitiş işareti koyar.
+            with son_kilit:
+                kalan -= 1
+                if kalan:
+                    return
+        koy(son[i], None)
 
-        def gorev():
-            for tampon, zaman, boyut in al(orta[i]):
-                p = None if tampon is None else (
-                    uygulama.tespit_et(tampon, ot=ot) if ot else uygulama.tespit_et(tampon))
-                koy(son[i], (tampon, zaman, boyut, p))
-        return gorev
-
-    def calistir(gorev, cikislar):
+    def calistir(gorev, *args):
         try:
-            gorev()
+            gorev(*args)
         except Exception as hata:
-            # Kuyruk dolu kalsa bile hata kaybolmasın: hattı durdur, tüketici yeniden yükseltir.
             hatalar.append(hata)
             dur.set()
-        else:
-            for cikis in cikislar:
-                koy(cikis, None)
 
-    isciler = [Thread(target=calistir, args=(hazirla, [ilk])),
-               Thread(target=calistir, args=(iyilestir, orta))]
-    isciler += [Thread(target=calistir, args=(tespit(i), [son[i]])) for i in range(n)]
+    isciler = [Thread(target=calistir, args=(hazirla,))]
+    isciler += [Thread(target=calistir, args=(tespit, i)) for i in range(n)]
     baslayan = []
     try:
         for isci in isciler:
             isci.start()
             baslayan.append(isci)
-        no, biten, en_son = 0, 0, None
+        no, en_son = 0, None
         while not dur.is_set():
             veri = al_bir(son[no % n])
             if veri is None:
-                biten += 1
-                # Ölçümde ilk bitiş işareti sıradaki son karedir. Canlıda tüm algılayıcılar beklenir.
-                if not (canli and n > 1) or biten == n:
-                    break
-                continue
+                break
             no += 1
             tampon, zaman, boyut, p = veri
-            if canli and n > 1:
+            if canli:
                 if en_son is not None and zaman < en_son:
-                    if tampon is not None:
-                        bos.put(tampon)
+                    at(veri, "son")
                     continue
                 en_son = zaman
             kutu = None if tampon is None else uygulama.coz(p, boyut, esik)
