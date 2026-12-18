@@ -1,2 +1,2 @@
-# gain_net.onnx, detector.onnx ve artifacts.zip depoda model/ altındadır.
+# gecegor.onnx ve artifacts.zip depoda model/ altındadır.
 # İndirme gerekmez. kurulum.sh arşivi model/artifacts/ altına açar.
